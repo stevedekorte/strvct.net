@@ -519,6 +519,7 @@
      * @category Deleting
      */
     async asyncDeletePool () {
+        SvTransactionContext.noteEffect("deleting a pool");
         const store = this.recordStore();
         const childRoots = store.childPoolRootRows(this.allPidsSet());
         for (const row of childRoots) {

@@ -428,6 +428,7 @@
      */
     async asyncRemoveBlob (hash) {
         assert(typeof hash === "string", "Hash must be a string");
+        SvTransactionContext.noteEffect("removing a blob"); // Client Transactions: a stored blob a rollback leaves behind is collected; a removed one is gone
 
         console.log(this.logPrefix() + "removing blob " + hash.substring(0, 12) + "...");
 

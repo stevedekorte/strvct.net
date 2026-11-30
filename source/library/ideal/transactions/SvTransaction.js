@@ -77,6 +77,27 @@
             slot.setSlotType("Boolean");
             slot.setDescription("a store pass came due while open; commit schedules it");
         }
+        {
+            const slot = this.newSlot("suspendDepth", 0);
+            slot.setSlotType("Number");
+            slot.setDescription("above 0 while code that is not part of the transaction runs inside it (SvTransactionContext.runOutside): nothing captured, nothing tagged");
+        }
+        {
+            const slot = this.newSlot("leavingWindowedPidsBefore", null);
+            slot.setSlotType("Set");
+            slot.setDescription("the pool's leavingWindowedPids at begin");
+        }
+        {
+            const slot = this.newSlot("nonEditPidsBefore", null);
+            slot.setSlotType("Set");
+            slot.setAllowsNullValue(true);
+            slot.setDescription("the pool's nonEditPids at begin (null when it had none)");
+        }
+        {
+            const slot = this.newSlot("effects", null);
+            slot.setSlotType("Array");
+            slot.setDescription("what the transaction started that a rollback cannot undo (I/O, noted by the funnels that start it)");
+        }
     }
 
     init () {
@@ -89,11 +110,50 @@
         this.setTaggedActions(new Set());
         this.setTaggedNotes(new Set());
         this.setTaggedTimeouts([]);
+        this.setEffects([]);
         return this;
     }
 
     begin () {
-        this.setDirtyBefore(new Map(this.pool().dirtyObjects()));
+        const pool = this.pool();
+        this.setDirtyBefore(new Map(pool.dirtyObjects()));
+        this.setLeavingWindowedPidsBefore(new Set(pool.leavingWindowedPids ? pool.leavingWindowedPids() : []));
+        this.setNonEditPidsBefore(pool.nonEditPids && pool.nonEditPids() ? new Set(pool.nonEditPids()) : null);
+        return this;
+    }
+
+    /**
+     * @description Whether a change made now belongs to this transaction: not
+     * while it restores, and not while code outside it runs inside it.
+     * @returns {Boolean}
+     * @category Context
+     */
+    isCapturing () {
+        return !this.isRestoring() && this.suspendDepth() === 0;
+    }
+
+    suspend () {
+        this.setSuspendDepth(this.suspendDepth() + 1);
+        return this;
+    }
+
+    resume () {
+        this.setSuspendDepth(Math.max(0, this.suspendDepth() - 1));
+        return this;
+    }
+
+    /**
+     * @description Records an effect the transaction started and cannot undo.
+     * Warns once per kind, with the stack that started it.
+     * @param {String} what
+     * @category Effects
+     */
+    noteEffect (what) {
+        const isNew = !this.effects().includes(what);
+        this.effects().push(what);
+        if (isNew) {
+            console.warn("[SvTransaction] " + what + " inside a transaction: a rollback cannot undo it", new Error().stack);
+        }
         return this;
     }
 
@@ -181,11 +241,29 @@
             this.retireAllocatedObjects();
             this.unenrollCreatedObjects();
             this.cancelTaggedWork();
-            this.pool().setDirtyObjects(new Map(this.dirtyBefore()));
+            this.restorePoolSets();
         } finally {
             this.setIsRestoring(false);
         }
         this.invalidateTouchedNodes();
+        return this;
+    }
+
+    /**
+     * @description The pool's own bookkeeping that changes as objects do: the
+     * dirty set, the windowed elements noted as leaving (their scheduled row
+     * deletes were cancelled), and which dirty objects are not local edits.
+     * @category Rollback
+     */
+    restorePoolSets () {
+        const pool = this.pool();
+        pool.setDirtyObjects(new Map(this.dirtyBefore()));
+        if (pool.setLeavingWindowedPids) {
+            pool.setLeavingWindowedPids(new Set(this.leavingWindowedPidsBefore()));
+        }
+        if (pool.setNonEditPids) {
+            pool.setNonEditPids(this.nonEditPidsBefore() ? new Set(this.nonEditPidsBefore()) : null);
+        }
         return this;
     }
 

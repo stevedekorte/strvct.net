@@ -82,6 +82,29 @@
         if (!pool || !this.subnodesAreWindowed()) {
             return 0;
         }
+        return this.runAsWindowLoad(() => this.loadWindowBeforeNow(pool, beforeKey, limit));
+    }
+
+    /**
+     * @description A window load is a load, not an edit, so inside a
+     * transaction (Plans/Client Transactions) it runs outside it: the elements
+     * it attaches are not captured and stay attached after a rollback. It is
+     * refused into a collection the transaction already changed, whose
+     * restore would drop the loaded elements while they still name it as
+     * their parent.
+     * @param {Function} fn
+     * @returns {*} fn's result
+     * @category Record Store
+     */
+    runAsWindowLoad (fn) {
+        const transaction = SvTransactionContext.current();
+        if (transaction && transaction.isCapturing() && this._subnodes && transaction.collectionSnapshots().has(this._subnodes)) {
+            SvTransactionContext.assertNoneOpen("loading a window into a collection this transaction changed");
+        }
+        return SvTransactionContext.runOutside(fn);
+    }
+
+    loadWindowBeforeNow (pool, beforeKey, limit) {
         pool.beginWindowLoad(); // attaching the loaded elements is a load, not an edit: no enrollment, no dirtying
         let loaded;
         try {
@@ -128,6 +151,10 @@
      * @category Record Store
      */
     didReceiveWindowedElements (elements) {
+        return this.runAsWindowLoad(() => this.receiveWindowedElementsNow(elements));
+    }
+
+    receiveWindowedElementsNow (elements) {
         const pool = this.windowedPool();
         const array = this.subnodes();
         const known = new Set(array);
@@ -151,6 +178,10 @@
      * @category Record Store
      */
     didLoseWindowedElement (element) {
+        return this.runAsWindowLoad(() => this.loseWindowedElementNow(element));
+    }
+
+    loseWindowedElementNow (element) {
         const array = this.subnodes();
         const index = array.indexOf(element);
         if (index === -1) {

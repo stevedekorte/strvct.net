@@ -712,6 +712,9 @@
 
 
     async asyncSend () { // does not throw errors - sets error if there is one. Caller must check hasError() and error()
+        if (typeof SvTransactionContext !== "undefined") {
+            SvTransactionContext.noteEffect("sending a request"); // Client Transactions: a rollback cannot unsend it
+        }
         this.setCompletionPromise(Promise.clone());
 
         while (true) {

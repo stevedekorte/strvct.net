@@ -66,8 +66,10 @@
         // nothing is applied, so nothing needs undoing.
         this.preflightJsonPatches(patches);
         const pool = SvObjectPool.poolOfObject(this);
-        if (pool && SvTransactionContext.patchesUseTransactions()) {
-            // Client Transactions: the batch applies whole or not at all
+        if (pool && (SvTransactionContext.patchesUseTransactions() || pool.currentTransaction())) {
+            // Client Transactions: the batch applies whole or not at all — and
+            // inside a tool call's transaction it joins it, so a failure rolls
+            // back the call, as its error says
             return pool.transaction(() => this.applyJsonPatchesNow(patches));
         }
         return this.applyJsonPatchesNow(patches);
@@ -555,6 +557,10 @@
             SvJsonPatchError.assertMoveNotIntoOwnSubtree(operation);
             const pathSegments = this.parsePathSegments(operation.path);
             const targetInfo = this.findTargetForPath(pathSegments);
+            this.assertTransactionAllowsTarget(targetInfo);
+            if (operation.op === "move" && Type.isString(operation.from)) {
+                this.assertTransactionAllowsTarget(this.findTargetForPath(this.parsePathSegments(operation.from)));
+            }
 
             // Check if the target node supports JSON patch operations
             if (!targetInfo.node.executeDirectOperation) {
@@ -590,6 +596,43 @@
                 this
             );
         }
+    }
+
+    /**
+     * @description Inside a transaction, an operation may change only what a
+     * rollback restores (Plans/Client Transactions, Enforcement). Refused: a
+     * windowed collection (its elements' rows, and window loads into it), a
+     * folder of documents (each is its own pool, and removing one queues a
+     * cloud delete), and a slot declared setIsTransactional(false). The throw
+     * rolls the batch back whole. No-op outside a transaction.
+     * @param {Object} targetInfo - from findTargetForPath
+     * @category JSON Patch
+     */
+    assertTransactionAllowsTarget (targetInfo) {
+        if (!SvTransactionContext.isCapturing()) {
+            return;
+        }
+        const refusal = this.transactionRefusalFor(targetInfo.node, targetInfo.key);
+        if (refusal) {
+            throw new Error("not patchable inside a transaction: " + refusal);
+        }
+    }
+
+    transactionRefusalFor (node, key) {
+        if (!node || !Type.isFunction(node.svType)) {
+            return null; // a plain value inside a slot: restored with its slot
+        }
+        if (Type.isFunction(node.subnodesAreWindowed) && node.subnodesAreWindowed()) {
+            return node.svType() + " is a windowed collection";
+        }
+        if (Type.isFunction(node.subnodesArePools) && node.subnodesArePools()) {
+            return node.svType() + " is a folder of documents";
+        }
+        const slot = (Type.isString(key) && Type.isFunction(node.getSlot)) ? node.getSlot(key) : null;
+        if (slot && !slot.isTransactional()) {
+            return node.svType() + "." + key + " is not restored by a rollback";
+        }
+        return null;
     }
 
     /**

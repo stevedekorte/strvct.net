@@ -107,6 +107,9 @@
      * @category Shared Promises
      */
     startSharedPromiseRun (name, fn, keepsRun) {
+        if (typeof SvTransactionContext !== "undefined") {
+            SvTransactionContext.noteEffect("starting async work ('" + name + "')"); // Client Transactions: it outlives a rollback
+        }
         const runs = this.sharedPromiseRunsMap();
         const run = { isCurrent: () => runs.get(name) === run };
         let resolve = null;

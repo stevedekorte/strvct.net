@@ -658,7 +658,7 @@ Example Tool call format:
                 // at "calling" forever and the chat input disabled. Route the
                 // rejection to handleCallError so it settles as a normal
                 // completed-with-error result the AI can react to.
-                const result = method.apply(toolTarget, [this]);
+                const result = this.applyMethodInTransaction(method, toolTarget);
                 if (result && typeof result.then === "function") {
                     result.then(undefined, (e) => {
                         if (!this.isCompleted()) {
@@ -685,8 +685,45 @@ Example Tool call format:
             */
         } catch (e) {
             console.error("---- TOOLCALL ERROR: ", e, " Error making tool call: " + this.toolDefinition().name());
+            if (this.isCompleted()) {
+                if (!this.hasError()) {
+                    console.error(this.logPrefix() + "'" + this.toolName() + "' reported success, then threw: what it changed may have been rolled back", e);
+                }
+                return; // the method reported its own outcome before the throw (a poisoned transaction after a refused patch)
+            }
             this.handleCallError(e);
         }
+    }
+
+    /**
+     * @description Runs a synchronous tool method. With
+     * SvTransactionContext.toolCallsUseTransactions(), it runs inside its
+     * target's pool transaction (Plans/Client Transactions, M2): if it throws,
+     * everything it changed is rolled back and the error says so. An async
+     * method is never wrapped: a transaction cannot span an await.
+     * @param {Function} method
+     * @param {Object} toolTarget
+     * @returns {*} the method's result
+     * @category Transactions
+     */
+    applyMethodInTransaction (method, toolTarget) {
+        const pool = SvTransactionContext.toolCallsUseTransactions() ? SvObjectPool.poolOfObject(toolTarget) : null;
+        if (!pool) {
+            return method.apply(toolTarget, [this]);
+        }
+        try {
+            return pool.transaction(() => method.apply(toolTarget, [this]));
+        } catch (e) {
+            throw this.rolledBackError(e);
+        }
+    }
+
+    rolledBackError (e) {
+        const error = Error.normalizeError(e);
+        const rolledBack = new Error(error.message + " (Rolled back: nothing this call changed was kept.)");
+        rolledBack.extraMessage = error.extraMessage;
+        rolledBack.stack = error.stack;
+        return rolledBack;
     }
 
     // --- stuck-call watchdog ---
@@ -853,7 +890,18 @@ Example Tool call format:
         }
     }
 
+    /**
+     * @description Reports the outcome. Inside a tool call's transaction this
+     * runs outside it: the result, and the follow-up it sends the AI, must
+     * survive a rollback of what the call did.
+     * @param {*} resultValue
+     * @category Results
+     */
     handleCallSuccess (resultValue) {
+        return SvTransactionContext.runOutside(() => this.reportCallSuccess(resultValue));
+    }
+
+    reportCallSuccess (resultValue) {
         try {
             Type.assertIsJsonType(resultValue);
         } catch (e) {
@@ -878,6 +926,10 @@ Example Tool call format:
     }
 
     handleCallError (e) {
+        return SvTransactionContext.runOutside(() => this.reportCallError(e));
+    }
+
+    reportCallError (e) {
         this.setStatus("completed");
 
         if (!Type.isError(e)) {

@@ -51,25 +51,80 @@
     }
 
     /**
-     * @description Whether applyJsonPatches wraps a batch in the root's pool
-     * transaction (rolling back whole on any failure). Off until the patch
-     * path is playtested with it (Plans/Client Transactions, prototype step 9).
+     * @description The flags, all off until the paths are playtested with them
+     * (Plans/Client Transactions, M2):
+     *   patchesUseTransactions     applyJsonPatches runs a batch in the root's
+     *                              pool transaction, rolling back whole on any failure
+     *   toolCallsUseTransactions   a synchronous tool method runs in its
+     *                              target's pool transaction (SvToolCall.makeCall)
+     *   refusesEffects             an effect started inside a transaction
+     *                              poisons it and throws, instead of a warning
      * @category Flags
      */
-    static setPatchesUseTransactions (aBool) {
-        this._patchesUseTransactions = aBool;
-        return this;
+    static initClass () {
+        this.newClassSlot("patchesUseTransactions", false);
+        this.newClassSlot("toolCallsUseTransactions", false);
+        this.newClassSlot("refusesEffects", false);
     }
 
-    static patchesUseTransactions () {
-        return this._patchesUseTransactions === true;
+    /**
+     * @description Runs fn as code that is not part of the open transaction:
+     * what it changes is not captured and what it queues is not cancelled. For
+     * loads (a window of a collection), and for a tool call reporting its
+     * outcome, which must survive the rollback of what the call did. Without
+     * an open transaction it just runs fn.
+     * @param {Function} fn - synchronous
+     * @returns {*} fn's result
+     * @category Context
+     */
+    static runOutside (fn) {
+        const transaction = this.current();
+        if (!transaction) {
+            return fn();
+        }
+        transaction.suspend();
+        try {
+            return fn();
+        } finally {
+            transaction.resume();
+        }
+    }
+
+    /**
+     * @description Whether a change made now would be captured by an open
+     * transaction.
+     * @returns {Boolean}
+     * @category Context
+     */
+    static isCapturing () {
+        const transaction = this.current();
+        return !!(transaction && transaction.isCapturing());
+    }
+
+    /**
+     * @description Called by the funnels that start I/O (requests, blob and
+     * record writes, shared-promise runs): inside a transaction the effect
+     * cannot be rolled back. Warns and records it; with refusesEffects it
+     * poisons the transaction and throws instead. The runtime half of the
+     * setter-hook audit: playtests show which hooks start I/O.
+     * @param {String} what - the effect, for the message
+     * @category Guards
+     */
+    static noteEffect (what) {
+        if (!this.isCapturing()) {
+            return;
+        }
+        if (this.refusesEffects()) {
+            this.assertNoneOpen(what);
+        }
+        this.current().noteEffect(what);
     }
 
     // --- hooks ---
 
     static snapshotObjectIfNeeded (anObject) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring() && this.isModelObject(anObject)) {
+        if (transaction && transaction.isCapturing() && this.isModelObject(anObject)) {
             transaction.snapshotObject(anObject);
         }
     }
@@ -86,14 +141,14 @@
 
     static snapshotCollectionIfNeeded (aCollection) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring()) {
+        if (transaction && transaction.isCapturing()) {
             transaction.snapshotCollection(aCollection);
         }
     }
 
     static noteAllocated (anObject) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring()) {
+        if (transaction && transaction.isCapturing()) {
             transaction.allocatedObjects().add(anObject);
         }
     }
@@ -108,28 +163,28 @@
 
     static noteEnrolled (anObject, aPool) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring() && aPool === transaction.pool()) {
+        if (transaction && transaction.isCapturing() && aPool === transaction.pool()) {
             transaction.createdObjects().add(anObject);
         }
     }
 
     static noteScheduledAction (anAction) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring()) {
+        if (transaction && transaction.isCapturing()) {
             transaction.taggedActions().add(anAction);
         }
     }
 
     static notePostedNote (aNote) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring()) {
+        if (transaction && transaction.isCapturing()) {
             transaction.taggedNotes().add(aNote);
         }
     }
 
     static noteTimeout (anOwner, aTimeoutId) {
         const transaction = this.current();
-        if (transaction && !transaction.isRestoring()) {
+        if (transaction && transaction.isCapturing()) {
             transaction.taggedTimeouts().push([anOwner, aTimeoutId]);
         }
     }
@@ -144,7 +199,7 @@
      */
     static assertNoneOpen (what) {
         const transaction = this.current();
-        if (transaction) {
+        if (transaction && transaction.isCapturing()) {
             transaction.setIsRollbackOnly(true);
             throw new Error(what + " is not allowed inside a transaction (it cannot be rolled back); the transaction will roll back");
         }

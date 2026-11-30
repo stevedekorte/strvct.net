@@ -91,6 +91,9 @@
         }
         const loaded = new Set((node._subnodes || []).map(sn => sn.puuid()));
         const unloaded = this.recordStore().windowedRowsForNode(this.poolId(), node.puuid(), null, null).filter(row => !loaded.has(row.objectId));
+        if (unloaded.length > 0) {
+            SvTransactionContext.assertNoneOpen("clearing a windowed collection with unloaded elements (their rows are deleted at once)"); // a rollback cannot bring them back
+        }
         unloaded.forEach((row) => {
             this.leavingWindowedPids().add(row.objectId);
             this.asyncDeleteRecordRow(row.objectId).then(() => this.leavingWindowedPids().delete(row.objectId)); // their subtrees are swept by the next collect
@@ -103,6 +106,7 @@
     }
 
     async asyncDeleteRecordRow (pid) {
+        SvTransactionContext.noteEffect("deleting a record row");
         if (this.isReplica()) {
             return this; // a replica's rows mirror the host's projection: it deletes nothing of its own
         }
