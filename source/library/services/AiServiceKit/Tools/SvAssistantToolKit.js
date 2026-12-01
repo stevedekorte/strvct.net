@@ -86,6 +86,18 @@
             slot.setCanEditInspection(false);
             slot.setIsInJsonSchema(false);
         }
+
+        {
+            // tool-error loop guard: "toolName: error" -> consecutive results
+            // sends that carried that failure. Session-local, not persisted.
+            const slot = this.newSlot("toolErrorGuardCounts", null);
+            slot.setSlotType("Map");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+            slot.setIsSubnodeField(false);
+            slot.setCanEditInspection(false);
+            slot.setIsInJsonSchema(false);
+        }
     }
 
     initPrototype () {
@@ -110,6 +122,7 @@
         this.successfulToolCalls().setTitle("Successful Tool Calls");
         this.runtimeEventReports().setAssistantToolKit(this);
         this.setRuntimeEventGuardCounts(new Map());
+        this.setToolErrorGuardCounts(new Map());
     }
 
     handleToolCallTagFromMessage (innerTagString, aMessage) {
@@ -404,6 +417,101 @@ The following formats will be used for tool calls and responses:
         return true;
     }
 
+    // --- tool-error loop guard ---
+    // A failed call's error goes back to the AI, which may send the same call
+    // again. When the failure depends only on the state (and a rollback puts
+    // the state back exactly), it repeats identically, and each round is a
+    // paid turn. The third consecutive results message carrying the same
+    // failure tells the AI to stop retrying it; a fourth is not sent at all,
+    // which ends the turn. A results message without that failure breaks
+    // its streak. Plans/Client Transactions, *Loops*.
+
+    maxConsecutiveToolErrorSends () {
+        return 3;
+    }
+
+    /**
+     * @description The guard's key for a failed call: its tool and its
+     * error, so the same failure on a different target counts separately
+     * when the error names the target (patch paths do).
+     * @param {SvToolCall} toolCall
+     * @returns {String}
+     * @category Tool Error Guard
+     */
+    toolErrorKey (toolCall) {
+        return toolCall.toolName() + ": " + toolCall.toolResult().error();
+    }
+
+    /**
+     * @description The failures among calls, as guard keys.
+     * @param {Array<SvToolCall>} calls
+     * @returns {Set<String>}
+     * @category Tool Error Guard
+     */
+    toolErrorKeysOf (calls) {
+        return new Set(calls.filter(call => call.hasError()).map(call => this.toolErrorKey(call)));
+    }
+
+    /**
+     * @description Whether sending these results would continue a loop:
+     * every one is a failure already sent the maximum number of times in a row.
+     * @param {Array<SvToolCall>} calls
+     * @returns {Boolean}
+     * @category Tool Error Guard
+     */
+    isToolErrorLoop (calls) {
+        const counts = this.toolErrorGuardCounts();
+        return calls.length > 0 && calls.every(call => call.hasError() && (counts.get(this.toolErrorKey(call)) || 0) >= this.maxConsecutiveToolErrorSends());
+    }
+
+    /**
+     * @description The calls whose results should go to the AI: all of them,
+     * or none when they would continue a loop. A cut loop's streaks are
+     * cleared, so the AI's next attempt (after the player's next turn) is
+     * reported again.
+     * @param {Array<SvToolCall>} calls
+     * @returns {Array<SvToolCall>}
+     * @category Tool Error Guard
+     */
+    callsPassingToolErrorGuard (calls) {
+        if (!this.isToolErrorLoop(calls)) {
+            return calls;
+        }
+        const keys = this.toolErrorKeysOf(calls);
+        console.error(this.logPrefix(), "tool-call results not sent: the same failure " + this.maxConsecutiveToolErrorSends() + " times in a row (likely a retry loop): " + Array.from(keys).join(" | "));
+        keys.forEach(key => this.toolErrorGuardCounts().delete(key));
+        return [];
+    }
+
+    /**
+     * @description Counts a results send: failures in it extend their
+     * streaks, every other streak is broken.
+     * @param {Array<SvToolCall>} sentCalls
+     * @category Tool Error Guard
+     */
+    updateToolErrorGuard (sentCalls) {
+        const counts = this.toolErrorGuardCounts();
+        const sentKeys = this.toolErrorKeysOf(sentCalls);
+        Array.from(counts.keys()).filter(key => !sentKeys.has(key)).forEach(key => counts.delete(key));
+        sentKeys.forEach(key => counts.set(key, (counts.get(key) || 0) + 1));
+    }
+
+    /**
+     * @description The note added to a results message whose failure has
+     * reached the limit, or null.
+     * @param {Array<SvToolCall>} sentCalls
+     * @returns {String|null}
+     * @category Tool Error Guard
+     */
+    toolErrorLoopNote (sentCalls) {
+        const max = this.maxConsecutiveToolErrorSends();
+        const repeated = Array.from(this.toolErrorKeysOf(sentCalls)).filter(key => this.toolErrorGuardCounts().get(key) >= max);
+        if (repeated.length === 0) {
+            return null;
+        }
+        return "Note: the same tool call has now failed the same way " + max + " times in a row (" + repeated.map(key => key.split(":")[0]).join(", ") + "). Do not retry it. Continue without it, and if it matters, tell the player briefly what could not be done.";
+    }
+
     // --- sending ---
 
     async sendCompletedToolCallResponses () {
@@ -417,7 +525,7 @@ The following formats will be used for tool calls and responses:
             return;
         }
 
-        const callsNeedingResponse = this.completedCallsRequiringResponse();
+        const callsNeedingResponse = this.callsPassingToolErrorGuard(this.completedCallsRequiringResponse());
         // a message goes out for tool results needing a response, or for a
         // wakeAI runtime event report; nextTurn reports never initiate a send —
         // they ride along when a message is going out anyway
@@ -426,7 +534,8 @@ The following formats will be used for tool calls and responses:
         if (willSendMessage) {
             const parts = [];
             if (callsNeedingResponse.length > 0) {
-                parts.push(this.composeResponseForToolCalls(completedCalls));
+                this.updateToolErrorGuard(callsNeedingResponse);
+                parts.push(this.composeResponseForToolCalls(completedCalls, this.toolErrorLoopNote(callsNeedingResponse)));
             }
             parts.push(...this.drainRuntimeEventBlocks());
             const speakerName = callsNeedingResponse.length > 0 ? "Tool Call Results" : "Runtime Events";
@@ -493,10 +602,11 @@ The following formats will be used for tool calls and responses:
      * when it has one (toolResultsNote — e.g. that the reply was already shown
      * in full, so the model continues rather than repeats it).
      * @param {Array<SvToolCall>} completedCalls
+     * @param {String|null} [loopNote] - the tool-error loop guard's warning, if any
      * @returns {String}
      * @category Sending
      */
-    composeResponseForToolCalls (completedCalls) {
+    composeResponseForToolCalls (completedCalls, loopNote = null) {
         const parts = [];
         completedCalls.forEach((toolCall) => {
             toolCall.refreshResultForSending();
@@ -504,10 +614,7 @@ The following formats will be used for tool calls and responses:
                 parts.push(toolCall.toolResult().composeResponseString());
             }
         });
-        const note = this.toolResultsNote();
-        if (note) {
-            parts.push(note);
-        }
+        [loopNote, this.toolResultsNote()].filter(note => note).forEach(note => parts.push(note));
         return "<tool-call-results>\n\n" + parts.join("\n\n") + "\n\n</tool-call-results>";
     }
 

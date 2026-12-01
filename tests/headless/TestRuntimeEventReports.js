@@ -16,6 +16,10 @@
  * - Loop guard: after 3 consecutive drains containing the same coalesceKey,
  *   further adds of that key are suppressed; a drain without the key resets
  *   its streak.
+ * - Tool-error loop guard: the 3rd consecutive results message carrying the
+ *   same failure tells the AI not to retry; a 4th is not sent; a results
+ *   message without the failure breaks its streak; a new result alongside it
+ *   is still sent.
  * - Mirror gate: a conversation with shouldProcessToolCalls() === false never
  *   queues reports.
  * - Capture sites: promiseSendDelegateTag catches tag-handler exceptions into
@@ -197,6 +201,71 @@ async function testLoopGuard () {
     check(readmitted !== null, "a drain without the key resets its streak (report re-admitted)");
 }
 
+/** A completed call on the kit, failed with the error given. */
+function addCompletedCall (kit, toolName, error) {
+    const SvToolCall = SvGlobals.get("SvToolCall");
+    const call = SvToolCall.clone();
+    call.setCallId("call_" + Math.floor(Math.random() * 1e9));
+    call.setToolName(toolName);
+    const r = call.newToolResult();
+    r.setStatus("failure");
+    r.setError(error);
+    call.setToolResult(r);
+    call.setStatus("completed");
+    call.setToolCalls(kit.toolCalls());
+    kit.toolCalls().addCalls([call]);
+    return call;
+}
+
+async function testToolErrorLoopGuard () {
+    console.log("\ntool-error loop guard");
+    const conv = newConversation();
+    const kit = conv.assistantToolKit();
+    const sendFailure = async (error) => {
+        addCompletedCall(kit, "patchClientState", error || "path /hp not found");
+        const before = invisibleMessages(conv).length;
+        await kit.sendCompletedToolCallResponses();
+        const sent = invisibleMessages(conv);
+        return sent.length > before ? sent[sent.length - 1].content() : null;
+    };
+
+    const first = await sendFailure();
+    check(first !== null && first.includes("path /hp not found"), "a failure is sent to the AI");
+    check(!first.includes("Do not retry"), "the first send carries no loop note");
+    check(!(await sendFailure()).includes("Do not retry"), "the second identical failure is sent, no note");
+    const third = await sendFailure();
+    check(third !== null && third.includes("Do not retry"), "the third identical failure is sent with a do-not-retry note");
+    check(await sendFailure() === null, "the fourth identical failure is not sent");
+    check(kit.toolCalls().completedCalls().length === 0, "the held call is still filed away");
+    check(kit.failedToolCalls().subnodes().length === 4, "and counted among the failed calls");
+    check(await sendFailure() !== null, "after a cut loop, the next attempt is reported again");
+
+    const other = newConversation();
+    const otherKit = other.assistantToolKit();
+    const sendOn = async (error) => {
+        addCompletedCall(otherKit, "patchClientState", error);
+        const before = invisibleMessages(other).length;
+        await otherKit.sendCompletedToolCallResponses();
+        return invisibleMessages(other).length > before;
+    };
+    await sendOn("A"); await sendOn("A");
+    await sendOn("B");
+    await sendOn("A"); await sendOn("A");
+    check(await sendOn("A"), "a different failure in between breaks the streak");
+
+    const third2 = newConversation();
+    const kit3 = third2.assistantToolKit();
+    for (let i = 0; i < 3; i++) {
+        addCompletedCall(kit3, "patchClientState", "same");
+        await kit3.sendCompletedToolCallResponses();
+    }
+    addCompletedCall(kit3, "patchClientState", "same");
+    addCompletedCall(kit3, "patchClientState", "a new failure");
+    const before = invisibleMessages(third2).length;
+    await kit3.sendCompletedToolCallResponses();
+    check(invisibleMessages(third2).length === before + 1, "a looping failure alongside a new result is still sent (the new one needs its reply)");
+}
+
 async function testMirrorGate () {
     console.log("\nmirror gate");
     const conv = newConversation();
@@ -253,6 +322,7 @@ async function testCaptureSites () {
     await testDrain();
     await testRidesUserTurn();
     await testLoopGuard();
+    await testToolErrorLoopGuard();
     await testMirrorGate();
     await testCaptureSites();
 
