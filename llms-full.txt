@@ -6040,6 +6040,7 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Tile Views](Tile%20Views/index.html)
 - [Accessibility Testing & Tuning](Accessibility%20Testing%20%26%20Tuning/index.html)
 - [Case Studies](Case%20Studies/index.html)
+- [Records Server](Records%20Server/index.html) — A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
 ## Ideas & Directions
 
