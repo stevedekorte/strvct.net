@@ -180,6 +180,9 @@ function toolCallStub () {
 async function main () {
     await boot();
     defineClasses();
+    // both modes are tested explicitly, starting from the old one (the flags are on by default)
+    SvGlobals.get("SvTransactionContext").setPatchesUseTransactions(false);
+    SvGlobals.get("SvTransactionContext").setToolCallsUseTransactions(false);
     const SvLocalRecordStore = SvGlobals.get("SvLocalRecordStore");
     const SvSyncScheduler = SvGlobals.get("SvSyncScheduler");
     const TestTbMessage = SvGlobals.get("TestTbMessage");

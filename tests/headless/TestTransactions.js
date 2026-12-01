@@ -179,6 +179,9 @@ async function main () {
     const SvPersistentObjectPool = SvGlobals.get("SvPersistentObjectPool");
     const SvLocalRecordStore = SvGlobals.get("SvLocalRecordStore");
     const SvTransactionContext = SvGlobals.get("SvTransactionContext");
+    // both modes are tested explicitly, starting from the old one (the flags are on by default)
+    SvTransactionContext.setPatchesUseTransactions(false);
+    SvTransactionContext.setToolCallsUseTransactions(false);
     const SvSyncScheduler = SvGlobals.get("SvSyncScheduler");
     const SvNotificationCenter = SvGlobals.get("SvNotificationCenter");
     const SvStoreRef = SvGlobals.get("SvStoreRef");

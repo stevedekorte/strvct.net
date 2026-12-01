@@ -51,8 +51,10 @@
     }
 
     /**
-     * @description The flags, all off until the paths are playtested with them
-     * (Plans/Client Transactions, M2):
+     * @description The flags (Plans/Client Transactions, M2). The first two
+     * are on by default since 2026-11-30, after two playtests; turning one
+     * off falls back to the old non-atomic path. refusesEffects stays off
+     * (effects are warned about, not refused).
      *   patchesUseTransactions     applyJsonPatches runs a batch in the root's
      *                              pool transaction, rolling back whole on any failure
      *   toolCallsUseTransactions   a synchronous tool method runs in its
@@ -62,8 +64,8 @@
      * @category Flags
      */
     static initClass () {
-        this.newClassSlot("patchesUseTransactions", false);
-        this.newClassSlot("toolCallsUseTransactions", false);
+        this.newClassSlot("patchesUseTransactions", true);
+        this.newClassSlot("toolCallsUseTransactions", true);
         this.newClassSlot("refusesEffects", false);
     }
 

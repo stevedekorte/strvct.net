@@ -6,11 +6,13 @@
  * @extends ProtoClass
  * @classdesc SvRecordStoreProtocol over the cloud's records-as-documents backing
  * (Plans/Record Store §7a), reached through a backend that answers
- * `callFunction(name, args)` — the app's cloud-nodes backend. Reads and the
- * commit protocol only: the cloud is not a mirror, so `asyncPut` and
- * `asyncDelete` refuse; a client writes through `asyncCommit`.
+ * `callFunction(name, args)`. The app supplies the backend and the server
+ * behind it; strvct defines only the protocol below, and is indifferent to
+ * the database that stores the records. Reads and the commit protocol only:
+ * the cloud is not a mirror, so `asyncPut` and `asyncDelete` refuse; a client
+ * writes through `asyncCommit`.
  *
- * Routes (Servers/Firebase/functions/src/nodes/records.js):
+ * Routes (the protocol a server implements):
  *   records-open      { poolId } → { pool: { root, records, version, state } | null }
  *   records-changes   { poolId, sinceVersion } → { changes: { rows, tombstones, version, reloadRequired } | null }
  *   records-children  { parentId, after?, afterObjectId?, limit? } → { rows } (after the row (after, afterObjectId))
