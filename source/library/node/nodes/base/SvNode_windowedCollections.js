@@ -162,12 +162,41 @@
         if (!pool || fresh.length === 0) {
             return this;
         }
-        const keyOf = (e) => pool.orderKeyForPid(e.puuid()) || "";
-        const merged = array.slice().concat(fresh).sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : (keyOf(a) > keyOf(b) ? 1 : 0)));
+        const merged = this.windowedElementsMergedInOrder(array.slice(), fresh, (e) => pool.orderKeyForPid(e.puuid()) || "");
         array.unhooked_splice(0, array.length, ...merged); // a load: the array is not a stored object here and must not dirty
         fresh.forEach(e => e.setParentNode(this));
         this.didLoadWindow(fresh);
         return this.noteWindowChanged();
+    }
+
+    /**
+     * @description The loaded window with newly arrived elements merged in.
+     * Elements with an order key sort by it. An element with no key is one
+     * the store has not placed (a replica's local stand-in for a message its
+     * host has not saved yet): it has no position of its own, so it stays
+     * directly after whatever it followed before the merge, and later
+     * arrivals land after it. Sorting it by an empty key put it first: a
+     * typed chat message jumped to the top of the history when anything else
+     * arrived (2026-12-02).
+     * @param {Array<SvNode>} current - the window as it is, in order
+     * @param {Array<SvNode>} fresh - arrived elements not yet in it
+     * @param {Function} keyOf - element → order key, "" when it has none
+     * @returns {Array<SvNode>}
+     * @category Record Store
+     */
+    windowedElementsMergedInOrder (current, fresh, keyOf) {
+        const keys = new Map();
+        current.concat(fresh).forEach(e => keys.set(e, keyOf(e)));
+        const isPlaced = (e) => keys.get(e) !== "";
+        const merged = current.filter(isPlaced).concat(fresh.filter(isPlaced))
+            .sort((a, b) => (keys.get(a) < keys.get(b) ? -1 : (keys.get(a) > keys.get(b) ? 1 : 0)));
+        current.forEach((e, i) => {
+            if (!isPlaced(e)) {
+                const before = i > 0 ? merged.indexOf(current[i - 1]) : -1; // the one it followed is already in merged
+                merged.splice(before + 1, 0, e);
+            }
+        });
+        return merged.concat(fresh.filter(e => !isPlaced(e)));
     }
 
     /**
