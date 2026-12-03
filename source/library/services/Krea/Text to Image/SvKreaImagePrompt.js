@@ -328,6 +328,16 @@
         }
 
         /**
+         * @member {Number} submitStatusCode - HTTP status of the last job submission (0 when none came back). Decides whether a failure is tried again.
+         * @category Process
+         */
+        {
+            const slot = this.newSlot("submitStatusCode", 0);
+            slot.setSlotType("Number");
+            slot.setShouldStoreSlot(false);
+        }
+
+        /**
          * @member {SvXhrRequest} xhrRequest
          * @description The submit request, kept for debugging.
          * @category Request
@@ -790,8 +800,52 @@
      * @category Action
      */
     async generate () {
-        await this.start();
+        try {
+            await this.start();
+        } catch (error) {
+            if (!this.shouldRetryAfterError(error)) {
+                throw error;
+            }
+            console.warn(this.logPrefix(), "image generation failed (" + error.message + "); trying once more");
+            this.forgetFailedAttempt();
+            this.setStatus("the image service failed; trying once more...");
+            await this.start();
+        }
         this.onPromptEnd();
+    }
+
+    /**
+     * @description Drops what a failed attempt left, so the next one starts
+     * from nothing: its job (no longer polled) and any partial result.
+     * @returns {SvKreaImagePrompt}
+     * @category Process
+     */
+    forgetFailedAttempt () {
+        this.generations().subnodes().slice().forEach(generation => generation.stopPolling());
+        this.generations().removeAllSubnodes();
+        this.setResultImageNode(null);
+        return this;
+    }
+
+    /**
+     * @description Whether a failed generation gets its one more try. The
+     * image service fails now and then for reasons a second request does not
+     * share (a dropped connection, a job that errors or returns no image). A
+     * request the service refused for what it was is not tried again: out of
+     * credits (402), not signed in, or a rejected prompt (other 4xx, apart
+     * from a timeout or a rate limit).
+     *
+     * The second try submits a second job. Should the first have been
+     * accepted and charged before it failed, both are charged; that is the
+     * price of not leaving the picture missing (Steve, 2026-12-02).
+     * @param {Error} error
+     * @returns {Boolean}
+     * @category Process
+     */
+    shouldRetryAfterError (/*error*/) {
+        const code = this.submitStatusCode();
+        const wasRefused = code >= 400 && code < 500 && code !== 408 && code !== 429;
+        return !wasRefused;
     }
 
     /**
@@ -852,7 +906,9 @@
         // can fire after Krea has already accepted the request — so an automatic
         // retry would charge the player for a job they will never see.
 
+        this.setSubmitStatusCode(0);
         await request.asyncSend();
+        this.setSubmitStatusCode(Number(request.statusCode()) || 0);
 
         if (request.hasError()) {
             throw request.error();
