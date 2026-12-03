@@ -155,24 +155,32 @@
 
     /**
      * @description Shows an element full screen, or leaves full screen if
-     * anything is. Must run inside a user gesture (a tap).
+     * anything is. Must run inside a user gesture (a tap). The browser may
+     * refuse (no gesture, a permissions policy, a setting): the returned
+     * promise then resolves to its reason, so the caller can say why.
      * @param {Element} element
-     * @returns {SvWebDocument}
+     * @returns {Promise<String|null>} null when it went through, else why not
      * @category Fullscreen
      */
     toggleFullscreenElement (element) {
-        if (this.isFullscreen()) {
-            const exit = document.exitFullscreen || document.webkitExitFullscreen;
-            if (exit) {
-                exit.call(document);
+        const refused = (e) => {
+            const reason = (e && e.message) ? e.message : String(e);
+            console.warn("[SvWebDocument] full screen refused:", reason);
+            return reason;
+        };
+        try {
+            if (this.isFullscreen()) {
+                const exit = document.exitFullscreen || document.webkitExitFullscreen;
+                return exit ? Promise.resolve(exit.call(document)).then(() => null, refused) : Promise.resolve(null);
             }
-        } else {
             const request = element.requestFullscreen || element.webkitRequestFullscreen;
-            if (request) {
-                Promise.resolve(request.call(element)).catch(e => console.warn("[SvWebDocument] full screen refused:", e.message));
+            if (!request) {
+                return Promise.resolve("this browser has no full screen for a page");
             }
+            return Promise.resolve(request.call(element)).then(() => null, refused);
+        } catch (e) {
+            return Promise.resolve(refused(e));
         }
-        return this;
     }
 
 }).initThisClass();
