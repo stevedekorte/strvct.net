@@ -731,14 +731,13 @@
     }
 
     /**
-   * Removes our own fields from every message dict before send: the
-   * isEphemeral marker, and stablePrefixLength (SvAiMessage.markStablePrefix).
-   * The flag is ours (Plans/Cache-Safe Standing View): adapters read it to
-   * skip merging trailers into stored history and to keep cache markers off
-   * them — but providers reject unknown fields on message objects (Anthropic
-   * 400s). Lives HERE on the common send path, not in any adapter's
-   * prepareToSendRequest, so adapters that inherit the base no-op prep
-   * (OpenAI) are covered too.
+   * Removes our own fields (localMessageFieldNames) from every message dict
+   * before send. They are ours (Plans/Cache-Safe Standing View): adapters
+   * read them to skip merging ephemeral content into stored history, to keep
+   * cache markers off it, and to find an anchored block — but providers
+   * reject unknown fields on message objects (Anthropic 400s). Lives HERE on
+   * the common send path, not in any adapter's prepareToSendRequest, so
+   * adapters that inherit the base no-op prep (OpenAI) are covered too.
    * @returns {SvAiRequest}
    */
     stripLocalMessageFields () {
@@ -746,15 +745,26 @@
         const messages = body ? body.messages : null;
         if (Type.isArray(messages)) {
             messages.forEach((m) => {
-                if (m && m.isEphemeral !== undefined) {
-                    delete m.isEphemeral;
-                }
-                if (m && m.stablePrefixLength !== undefined) {
-                    delete m.stablePrefixLength; // SvAiMessage.markStablePrefix
-                }
+                this.localMessageFieldNames().forEach((name) => {
+                    if (m && m[name] !== undefined) {
+                        delete m[name];
+                    }
+                });
             });
         }
         return this;
+    }
+
+    /**
+     * @description The message-dict fields that are ours and never go out:
+     * the ephemeral marker, the stable-prefix position
+     * (SvAiMessage.markStablePrefix), the stored message's id
+     * (SvAiConversation.composeJsonHistory) and the anchored-block markers
+     * (SvAnchoredEphemeralBlock.messageDict).
+     * @returns {Array<String>}
+     */
+    localMessageFieldNames () {
+        return ["isEphemeral", "stablePrefixLength", "localMessageId", "isAnchoredEphemeral", "isSettledAnchor"];
     }
 
     /**

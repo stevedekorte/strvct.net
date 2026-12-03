@@ -242,28 +242,24 @@
         // merge messages in order to ensure messages alternate between user and assistant roles
 
         const newMessages = [];
-        let lastRole = null;
         let mergedMessageCount = 0;
         messages.forEach((message) => {
             if (message.role === "system") {
                 message.role = this.userRoleName(); //  need to do this now that we're using the system property
             }
-            // Ephemeral dicts (standing-view trailer, filing reminders — see
-            // Plans/Cache-Safe Standing View) may merge with each other but
-            // NEVER with a stored neighbor: folding a per-request trailer
-            // into the last stored user changes that message's bytes between
-            // requests, busting the prompt-cache prefix (and the helper adds
-            // an assistant spacer so this adjacency shouldn't arise anyway).
+            // Ephemeral dicts (the tail, filing reminders — see Plans/Cache-Safe
+            // Standing View) may merge with each other but NEVER with a stored
+            // neighbor, and an anchored block merges with nothing: folding
+            // per-request content into a neighbour changes that neighbour's
+            // bytes between requests, busting the prompt-cache prefix
+            // (SvAiService.canMergeMessageDicts).
             const lastMessage = newMessages.length ? newMessages.last() : null;
-            const sameEphemerality = lastMessage
-                && (message.isEphemeral === true) === (lastMessage.isEphemeral === true);
-            if (message.role === lastRole && sameEphemerality) {
+            if (lastMessage && this.canMergeMessageDicts(lastMessage, message)) {
                 //lastMessage.content += "\n- - - <comment>merged message content</comment> - - -\n"
                 lastMessage.content = this.mergedContent(lastMessage.content, message.content);
             } else {
                 newMessages.push(message);
             }
-            lastRole = message.role;
             mergedMessageCount += 1;
         });
 
@@ -301,10 +297,15 @@
    *      SvAiMessage.markStablePrefix) is sent as two blocks, each marked:
    *      conversations that differ only after the boundary (another world's
    *      conventions) read the stable block from one shared cache entry.
-   *   2. Last content block of the FINAL message — advanced every request,
-   *      so each turn writes only the new tail beyond the longest matched
-   *      prefix and reads everything before it from cache.
-   *   3. Last block of a message ~6 back — lookback insurance: a breakpoint
+   *   2. The NEWEST stable boundary (SvAiService.stableCacheBoundaries):
+   *      the last stored message — or an anchored ephemeral block that an
+   *      earlier request already carried unchanged, when no stored message
+   *      follows it — advanced every request, so each turn writes only the
+   *      new tail beyond the longest matched prefix and reads everything
+   *      before it from cache. A block placed fresh in this request is never
+   *      marked: a write (2x on the 1h TTL) for content that may change on
+   *      the next request.
+   *   3. The stable boundary ~6 back — lookback insurance: a breakpoint
    *      only searches 20 content blocks backwards for a prior cache entry,
    *      and long tool-heavy turns can exceed that.
    *
@@ -342,17 +343,17 @@
             }
         };
 
-        // Markers go on STORED messages only (Plans/Cache-Safe Standing View):
-        // an ephemeral trailer's bytes differ every request, so a cache_control
-        // there is a cache WRITE (1.25×) that can never be read back. The last
-        // stored message is exactly the prefix the next request re-sends.
-        const stored = messages.filter((m) => m.isEphemeral !== true);
-        if (stored.length === 0) {
+        // Markers go on stable boundaries only (Plans/Cache-Safe Standing View):
+        // the tail's bytes differ every request, so a cache_control there is a
+        // cache WRITE that can never be read back. The newest boundary is
+        // exactly the prefix the next request re-sends.
+        const boundaries = this.stableCacheBoundaries(messages);
+        if (boundaries.length === 0) {
             return this;
         }
-        markMessage(stored[stored.length - 1]);
-        if (stored.length > 6) {
-            markMessage(stored[stored.length - 6]);
+        markMessage(boundaries[0]);
+        if (boundaries.length > 6) {
+            markMessage(boundaries[5]);
         }
         return this;
     }

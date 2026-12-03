@@ -221,8 +221,9 @@
    * messages (strict user/assistant alternation). Services that merge or
    * alternate (Anthropic, Gemini, DeepSeek) override to true; providers that
    * accept consecutive user messages (OpenAI, xAI, Groq) inherit false.
-   * Consulted by appendEphemeralUserContent to decide whether an ephemeral
-   * user trailer needs an assistant spacer in front of it. The decision
+   * Consulted by spacerDictsBetween to decide whether ephemeral user
+   * content (the tail, an anchored block) needs an assistant spacer beside
+   * it. The decision
    * lives here, once — not re-derived inside each adapter.
    * @returns {Boolean}
    * @category Request Handling
@@ -232,26 +233,9 @@
     }
 
     /**
-   * @description Appends never-stored, per-request content (a standing-view
-   * trailer, a filing reminder) to a request's message-dict array as a
-   * trailing EPHEMERAL user message (Plans/Cache-Safe Standing View). The
-   * dicts are marked isEphemeral: true so adapters never merge them into
-   * stored history (which would edit the cache prefix AND change what a
-   * stored message's bytes look like on the next request) and never place
-   * cache markers on them. Multiple appends in one request concatenate into
-   * ONE trailing user dict — ephemeral may merge with ephemeral, never with
-   * stored. On alternating-role providers, a stored trailing user message
-   * gets a one-line ephemeral assistant spacer first so roles stay legal
-   * without touching the stored message.
-   * @param {Array} messages - The request message dicts (post-filter).
-   * @param {String} text - The content to append.
-   * @returns {Array} The same array.
-   * @category Request Handling
-   */
-    /**
      * @description The one-line assistant spacer that keeps roles alternating
-     * before an ephemeral user trailer. Mechanical on purpose — see
-     * appendEphemeralUserContent.
+     * between two user-role messages. Mechanical on purpose — see
+     * spacerDictsBetween.
      * @returns {String}
      * @category Request Handling
      */
@@ -259,24 +243,120 @@
         return "<no-op></no-op>";
     }
 
-    appendEphemeralUserContent (messages, text) {
+    /**
+     * @description Whether an adapter may fold `next` into `previous` (same
+     * role) when it merges consecutive turns. Ephemeral dicts may merge with
+     * each other but never with a stored neighbour (Plans/Cache-Safe Standing
+     * View): folding per-request content into a stored message changes that
+     * message's bytes between requests and busts the prompt-cache prefix. An
+     * anchored ephemeral block (SvAnchoredEphemeralBlock) merges with nothing,
+     * so its bytes stay the same from the request that placed it on.
+     * @param {Object} previous - a request message dict
+     * @param {Object} next - the request message dict after it
+     * @returns {Boolean}
+     * @category Request Handling
+     */
+    canMergeMessageDicts (previous, next) {
+        return previous.role === next.role
+            && (previous.isEphemeral === true) === (next.isEphemeral === true)
+            && previous.isAnchoredEphemeral !== true
+            && next.isAnchoredEphemeral !== true;
+    }
+
+    /**
+     * @description The ephemeral assistant spacer to put between two
+     * adjacent user-role dicts, on a provider that requires alternating
+     * roles; none otherwise. Decided only by the two dicts, so the bytes up
+     * to and including `previous` never depend on anything after `next`.
+     *
+     * Non-empty by requirement (Anthropic rejects empty content). Mechanical
+     * on purpose: the model DID echo a bare prose spacer as its whole reply
+     * when a tool result left it nothing to add (Gemini, prod 2026-09-13,
+     * twice in one session — the spacer reads as its own previous turn, so it
+     * becomes the template for "say nothing"). An echo of <no-op> IS the
+     * legal empty reply.
+     * @param {Object|null} previous
+     * @param {Object|null} next
+     * @returns {Array<Object>} zero or one spacer dict
+     * @category Request Handling
+     */
+    spacerDictsBetween (previous, next) {
         const userRole = this.userRoleName();
+        const needsSpacer = this.requiresAlternatingRoles() && previous && next
+            && previous.role === userRole && next.role === userRole;
+        return needsSpacer ? [{ role: this.assistantRoleName(), content: this.ephemeralSpacerContent(), isEphemeral: true }] : [];
+    }
+
+    /**
+     * @description Appends never-stored, per-request content (the callId
+     * note, a filing reminder — the volatile tail) to a request's
+     * message-dict array as a trailing EPHEMERAL user message (Plans/Cache-Safe
+     * Standing View). The dicts are marked isEphemeral: true so adapters never
+     * merge them into stored history and never place cache markers on them.
+     * Multiple appends in one request concatenate into ONE trailing user dict
+     * — ephemeral may merge with ephemeral, never with stored, and never with
+     * an anchored block (canMergeMessageDicts). On alternating-role
+     * providers, a trailing user message gets an ephemeral assistant spacer
+     * first so roles stay legal without touching it.
+     * @param {Array} messages - The request message dicts (post-filter).
+     * @param {String} text - The content to append.
+     * @returns {Array} The same array.
+     * @category Request Handling
+     */
+    appendEphemeralUserContent (messages, text) {
+        const dict = { role: this.userRoleName(), content: text, isEphemeral: true };
         const last = messages.length ? messages[messages.length - 1] : null;
-        if (last && last.isEphemeral === true && last.role === userRole) {
+        if (last && this.canMergeMessageDicts(last, dict)) {
             last.content = last.content + "\n\n" + text;
             return messages;
         }
-        if (this.requiresAlternatingRoles() && last && last.role === userRole) {
-            // Non-empty by requirement (Anthropic rejects empty content).
-            // Mechanical on purpose: the model DID echo a bare prose spacer
-            // as its whole reply when a tool result left it nothing to add
-            // (Gemini, prod 2026-09-13, twice in one session — the spacer
-            // reads as its own previous turn, so it becomes the template for
-            // "say nothing"). An echo of <no-op> IS the legal empty reply.
-            messages.push({ role: this.assistantRoleName(), content: this.ephemeralSpacerContent(), isEphemeral: true });
-        }
-        messages.push({ role: userRole, content: text, isEphemeral: true });
+        messages.push(...this.spacerDictsBetween(last, dict), dict);
         return messages;
+    }
+
+    /**
+     * @description Inserts an anchored ephemeral block's dict at an index of
+     * the request's message dicts (SvAiConversation.placeAnchoredEphemeralBlock),
+     * with a spacer on either side where roles would otherwise repeat. The
+     * spacer before it depends only on the message it follows, so the bytes
+     * through the block are the same in every request that keeps it there.
+     * @param {Array} messages - The request message dicts.
+     * @param {Number} index - where the block goes
+     * @param {Object} dict - SvAnchoredEphemeralBlock.messageDict
+     * @returns {Array} The same array.
+     * @category Request Handling
+     */
+    insertAnchoredEphemeralDict (messages, index, dict) {
+        const before = index > 0 ? messages[index - 1] : null;
+        const after = index < messages.length ? messages[index] : null;
+        const run = this.spacerDictsBetween(before, dict).concat([dict], this.spacerDictsBetween(dict, after));
+        messages.splice(index, 0, ...run);
+        return messages;
+    }
+
+    /**
+     * @description Where a request stops changing (Plans/GPT Chat Caching):
+     * the message dicts a provider with explicit cache breakpoints may mark,
+     * newest first. Every stored message is one; so is an anchored block
+     * that an earlier request already carried unchanged where it is now
+     * (SvAnchoredEphemeralBlock.isSettled). Other ephemeral content — the
+     * volatile tail, spacers, a block placed fresh in this request — never
+     * is. Providers with automatic prefix caching ignore this.
+     * @param {Array} messages - The request message dicts.
+     * @returns {Array<Object>} newest first
+     * @category Request Handling
+     */
+    stableCacheBoundaries (messages) {
+        return messages.filter(m => this.isStableCacheBoundary(m)).reverse();
+    }
+
+    /**
+     * @param {Object} dict - a request message dict
+     * @returns {Boolean}
+     * @category Request Handling
+     */
+    isStableCacheBoundary (dict) {
+        return dict.isEphemeral !== true || (dict.isAnchoredEphemeral === true && dict.isSettledAnchor === true);
     }
 
 

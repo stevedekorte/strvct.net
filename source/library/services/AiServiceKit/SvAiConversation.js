@@ -172,6 +172,24 @@
             slot.setInspectorPath(this.svType());
         }
 
+        /**
+     * @member {SvAnchoredEphemeralBlock} anchoredEphemeralBlock - The
+     * never-stored block (anchoredEphemeralText) and where the last request
+     * placed it; it stays there while its text is unchanged (see
+     * placeAnchoredEphemeralBlock). Memory only: not stored, not in cloud
+     * JSON, not in any schema — after a reload there is none, and the block
+     * is placed fresh at the end.
+     * @category Request Composition
+     */
+        {
+            const slot = this.newSlot("anchoredEphemeralBlock", null);
+            slot.setSlotType("SvAnchoredEphemeralBlock");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+            slot.setIsInJsonSchema(false);
+            slot.setIsInCloudJson(false);
+        }
+
         this.initPrototypeToolSlots();
     }
 
@@ -1225,9 +1243,26 @@
    * @category History
    */
     messagesJsonWithGapNote (m, note) {
-        const json = m.messagesJson();
+        const json = this.withLocalMessageId(m.messagesJson(), m.messageId());
         if (note && json && Type.isString(json.content)) {
             return Object.assign({}, json, { content: note + "\n" + json.content });
+        }
+        return json;
+    }
+
+    /**
+     * @description Tags a composed dict with the id of what it stands for (a
+     * message, or a filed episode's marker), so a block anchored after it can
+     * find it again next request (SvAnchoredEphemeralBlock). A local field,
+     * stripped before send (SvAiRequest.localMessageFieldNames).
+     * @param {Object} json - a request message dict
+     * @param {String|null} id
+     * @returns {Object} the same dict
+     * @category History
+     */
+    withLocalMessageId (json, id) {
+        if (json && Type.isString(id)) {
+            json.localMessageId = id;
         }
         return json;
     }
@@ -1283,7 +1318,7 @@
     historyMarkerJsonForBlock (block) {
         const roleName = this.service() ? this.service().serviceRoleNameForRole("user") : "user";
         const content = "<history-record>\n" + JSON.stableStringifyWithStdOptions(block.lensHandleJson(), null, 2) + "\n</history-record>";
-        return { role: roleName, content: content };
+        return this.withLocalMessageId({ role: roleName, content: content }, block.jsonId());
     }
 
     /**
@@ -1337,6 +1372,12 @@
    * the stripped message on, and a stripped result saves only its CACHED
    * price per later request, so stripping often cost more than it saved
    * (Gemini probes, 2026-11-01).
+   *
+   * Then the never-stored content goes in, in two kinds: the anchored block
+   * (placeAnchoredEphemeralBlock — it stays where it was while its text is
+   * unchanged), and the volatile tail (the callId note, and whatever
+   * subclasses append after calling super), rebuilt every request and always
+   * last.
    * @param {Array} messages - The messages to filter.
    * @returns {Array} The filtered messages.
    * @category Session State
@@ -1346,6 +1387,22 @@
         if (!toolDefinitions) {
             return messages;
         }
+        this.applyResultRetentionPolicies(messages, toolDefinitions);
+        this.placeAnchoredEphemeralBlock(messages);
+        this.appendNextCallIdNote(messages);
+        return this.appendAnchoredEphemeralReminder(messages);
+    }
+
+    /**
+     * @description Strips aged tool-result payloads in place, by each tool's
+     * result retention policy (the rules are in onFilterJsonHistory's doc).
+     * Runs on the stored dicts only, before any ephemeral content is added.
+     * @param {Array} messages - The stored message dicts.
+     * @param {SvToolDefinitions} toolDefinitions
+     * @returns {Array} The same array.
+     * @category Session State
+     */
+    applyResultRetentionPolicies (messages, toolDefinitions) {
         let assistantRoleName = "assistant";
         try {
             if (this.service()) {
@@ -1419,7 +1476,122 @@
                 assistantResponsesAfter++;
             }
         }
-        return this.appendNextCallIdNote(messages);
+        return messages;
+    }
+
+    // --- anchored ephemeral block ---
+
+    /**
+     * @description The text of a never-stored block this conversation shows
+     * the AI on every request and wants kept in place while it is unchanged
+     * (an app's rendering of current state, say), or null for none. Called
+     * once per composed request. Base: none.
+     * @returns {String|null}
+     * @category Request Composition
+     */
+    anchoredEphemeralText () {
+        return null;
+    }
+
+    /**
+     * @description A short fixed line for the tail when the anchored block
+     * sits earlier in the history, not at its end — telling the AI the block
+     * above still holds — or null for none. Base: none.
+     * @returns {String|null}
+     * @category Request Composition
+     */
+    anchoredEphemeralReminderText () {
+        return null;
+    }
+
+    /**
+     * @description Puts the anchored block (anchoredEphemeralText) into the
+     * request's stored message dicts. While its text is unchanged and the
+     * message it follows is still in the request, it goes back where it was,
+     * so the request starts with the previous one's bytes through the block
+     * and a provider's prefix cache covers history and block alike. When the
+     * text changes, or its anchor message is gone (filed, rewritten), it is
+     * placed fresh after the newest stored message. Exactly one, always
+     * current; with no text, nothing is placed.
+     * @param {Array} messages - The stored message dicts.
+     * @returns {Array} The same array.
+     * @category Request Composition
+     */
+    placeAnchoredEphemeralBlock (messages) {
+        const text = this.anchoredEphemeralText();
+        if (!text) {
+            this.setAnchoredEphemeralBlock(null);
+            return messages;
+        }
+        const block = this.anchoredEphemeralBlockFor(text, messages).notePlaced();
+        this.insertAnchoredEphemeralBlock(messages, block);
+        this.didPlaceAnchoredEphemeralBlock(block, messages);
+        return messages;
+    }
+
+    /**
+     * @description The current block when it can stay in place for this
+     * text; otherwise a new one after the newest stored message, which
+     * replaces it.
+     * @param {String} text
+     * @param {Array} messages - The stored message dicts.
+     * @returns {SvAnchoredEphemeralBlock}
+     * @category Request Composition
+     */
+    anchoredEphemeralBlockFor (text, messages) {
+        const current = this.anchoredEphemeralBlock();
+        if (current && current.isValidFor(text, messages)) {
+            return current;
+        }
+        const block = SvAnchoredEphemeralBlock.withTextAfterNewestStoredIn(text, messages);
+        this.setAnchoredEphemeralBlock(block);
+        return block;
+    }
+
+    /**
+     * @description Inserts the block's dict where it belongs, through the
+     * service (spacers on alternating-role providers); the generic shape when
+     * no service is resolvable (headless fixtures).
+     * @param {Array} messages
+     * @param {SvAnchoredEphemeralBlock} block
+     * @returns {Array} The same array.
+     * @category Request Composition
+     */
+    insertAnchoredEphemeralBlock (messages, block) {
+        const index = block.insertionIndexIn(messages);
+        const service = this.ephemeralContentService();
+        if (service) {
+            return service.insertAnchoredEphemeralDict(messages, index, block.messageDict(service.userRoleName()));
+        }
+        messages.splice(index, 0, block.messageDict("user"));
+        return messages;
+    }
+
+    /**
+     * @description Hook, called once per composed request after the block is
+     * placed (block.isSettled(): it stayed where an earlier request had it).
+     * Base: nothing.
+     * @param {SvAnchoredEphemeralBlock} block
+     * @param {Array} messages - The request message dicts.
+     * @category Request Composition
+     */
+    didPlaceAnchoredEphemeralBlock (/*block, messages*/) {
+    }
+
+    /**
+     * @description Adds anchoredEphemeralReminderText to the tail when the
+     * block sits inside the history rather than at its end.
+     * @param {Array} messages - The request message dicts.
+     * @returns {Array} The same array.
+     * @category Request Composition
+     */
+    appendAnchoredEphemeralReminder (messages) {
+        const block = this.anchoredEphemeralBlock();
+        const text = this.anchoredEphemeralReminderText();
+        if (!block || !text || !block.isFollowedByStoredMessagesIn(messages)) {
+            return messages;
+        }
+        return this.appendEphemeralUserContent(messages, text);
     }
 
     /**
@@ -1507,22 +1679,34 @@
    * @category Session State
    */
     appendEphemeralUserContent (messages, text) {
+        const service = this.ephemeralContentService();
+        if (service) {
+            return service.appendEphemeralUserContent(messages, text);
+        }
+        const last = messages.length ? messages[messages.length - 1] : null;
+        if (last && last.isEphemeral === true && last.role === "user" && last.isAnchoredEphemeral !== true) {
+            last.content = last.content + "\n\n" + text;
+            return messages;
+        }
+        messages.push({ role: "user", content: text, isEphemeral: true });
+        return messages;
+    }
+
+    /**
+     * @description The service that shapes ephemeral request content for its
+     * provider (spacers, merging), or null when none is resolvable (a
+     * headless fixture with no chat model wired).
+     * @returns {SvAiService|null}
+     * @category Request Composition
+     */
+    ephemeralContentService () {
         let service = null;
         try {
             service = this.service();
         } catch (e) { // eslint-disable-line no-unused-vars
             // no chat model wired (headless fixture) — use the generic shape
         }
-        if (service && typeof service.appendEphemeralUserContent === "function") {
-            return service.appendEphemeralUserContent(messages, text);
-        }
-        const last = messages.length ? messages[messages.length - 1] : null;
-        if (last && last.isEphemeral === true && last.role === "user") {
-            last.content = last.content + "\n\n" + text;
-            return messages;
-        }
-        messages.push({ role: "user", content: text, isEphemeral: true });
-        return messages;
+        return (service && typeof service.appendEphemeralUserContent === "function") ? service : null;
     }
 
     /*

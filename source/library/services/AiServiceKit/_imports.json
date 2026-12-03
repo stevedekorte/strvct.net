@@ -12,6 +12,7 @@
     "SvChatInputNode.js",
     "SvAiMessage.js",
     "SvAiResponseMessage.js",
+    "SvAnchoredEphemeralBlock.js",
     "Composer/_imports.json",
     "Tools/_imports.json",
     "Parsing/_imports.json",
