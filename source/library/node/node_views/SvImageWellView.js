@@ -466,10 +466,22 @@
      * @category Zoom
      */
     onTapComplete (/*aGesture*/) {
-        const url = this.imageDataUrl() || this.previewDataUrl();
+        const url = this.zoomImageUrl();
         if (this.zoomsOnTap() && url) {
             SvImageZoomView.clone().setImageUrl(url).openInWindow();
         }
+    }
+
+    /**
+     * @description The picture a tap zooms: whichever the well is showing.
+     * A progressive well draws its final picture itself (finalDataUrl, which
+     * may be a fetched URL, not embedded data) and has no image view; before
+     * the final arrives it shows the preview.
+     * @returns {String|null}
+     * @category Zoom
+     */
+    zoomImageUrl () {
+        return this.imageDataUrl() || this.finalDataUrl() || this.previewDataUrl() || null;
     }
 
     /**
