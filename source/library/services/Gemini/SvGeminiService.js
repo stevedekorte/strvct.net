@@ -60,6 +60,18 @@
                 "notes": "$3/$15 per MTok; cache read $0.15, implicit only. Thinking tokens bill as output. Thinking levels low|medium|high|xhigh."
             },
             {
+                // Google's model and pricing pages (retrieved 2026-12-04):
+                // stable code gemini-4-carbon; $4.00/$20.00 per MTok, cache
+                // read $0.20 (implicit caching only). Takes images. Output
+                // pricing covers thinking tokens. Window is 1,048,576; capped
+                // here like the other game models.
+                "name": "gemini-4-carbon",
+                "title": "Gemini 4 Carbon",
+                "inputTokenLimit": 200000,
+                "outputTokenLimit": 65536,
+                "notes": "$4/$20 per MTok; cache read $0.20, implicit only. Thinking tokens bill as output. Thinking levels low|medium|high. Where gemini-4-argon requests route from 2026-12-15."
+            },
+            {
                 // Rates at https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon
                 // (retrieved 2026-10-16): $2.00/$10.00 per MTok intro through
                 // 2026-11-30 (then $4.00/$20.00); cache read $0.10 (implicit
@@ -70,7 +82,7 @@
                 "title": "Gemini 4 Argon",
                 "inputTokenLimit": 200000,
                 "outputTokenLimit": 65536,
-                "notes": "Assistants' default model ($2/$10 per MTok intro through 2026-11-30, then $4/$20; cache read $0.10, implicit only). Thinking tokens bill as output. thinking_level low|medium|high."
+                "notes": "DEPRECATED by Google: from 2026-12-15 requests route to gemini-4-carbon; use that. $4/$20 per MTok since 2026-12-01; cache read $0.20, implicit only. Kept so conversations saved with it still resolve."
             },
             {
                 // Rates at https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash
