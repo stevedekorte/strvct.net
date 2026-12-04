@@ -72,8 +72,12 @@ function testAppendShapes () {
     // message and the trailer reads as the model's OWN empty reply (an Opus
     // GM apologized for it at the top of every answer, prod 2026-10-06).
     check(anthropic.requiresAlternatingRoles() === false, "Anthropic combines consecutive turns (no spacer)");
+    // Gemini folds an ephemeral user trailer onto the preceding user turn's
+    // parts array in prepareToSendRequest, so it needs no spacer either — an
+    // ephemeral model "<no-op>" spacer moves Gemini 4's implicit cache
+    // checkpoint off the last real model turn and busts history caching.
     const gemini = SvGlobals.get("SvGeminiService").shared();
-    check(gemini.requiresAlternatingRoles() === true, "Gemini requires alternating roles");
+    check(gemini.requiresAlternatingRoles() === false, "Gemini folds ephemeral trailers into parts (no spacer)");
     // DeepSeek's merge loop is commented out in its adapter — it inherits the
     // base no-op prep and tolerates consecutive same-role messages.
     check(SvGlobals.get("SvDeepSeekService").shared().requiresAlternatingRoles() === false, "DeepSeek (merge commented out) inherits the non-alternating default");
@@ -88,21 +92,35 @@ function testAppendShapes () {
     check(m0.length === 2 && m0[1].role === anthropic.userRoleName() && m0[1].isEphemeral === true,
         "Anthropic-shaped: user, user-trailer — no assistant spacer for the model to read as its reply");
 
-    // Alternating provider, last stored role is user → spacer + user trailer.
+    // Gemini, last stored role is user → ephemeral user trailer directly (no spacer);
+    // repeat appends concatenate into one trailing ephemeral user dict.
     const m1 = [
         { role: "user", content: "stored player text" }
     ];
     gemini.appendEphemeralUserContent(m1, "<standing-view>live A</standing-view>");
-    check(m1.length === 3, "Gemini-shaped: user, spacer, user-trailer");
-    check(m1[1].role === gemini.assistantRoleName() && m1[1].isEphemeral === true && m1[1].content.length > 0,
-        "spacer is a non-empty ephemeral assistant note");
-    check(m1[2].role === gemini.userRoleName() && m1[2].isEphemeral === true, "trailer is an ephemeral user");
+    check(m1.length === 2 && m1[1].role === gemini.userRoleName() && m1[1].isEphemeral === true,
+        "Gemini-shaped: user, user-trailer — no model <no-op> spacer");
     check(m1[0].content === "stored player text", "stored user bytes untouched");
 
     // Second append concatenates — exactly one trailing user dict.
     gemini.appendEphemeralUserContent(m1, "<system-reminder>file episodes</system-reminder>");
-    check(m1.length === 3, "reminder + trailer share ONE trailing ephemeral user (no user,user tail)");
-    check(m1[2].content.includes("live A") && m1[2].content.includes("file episodes"), "trailing user carries both");
+    check(m1.length === 2, "reminder + trailer share ONE trailing ephemeral user");
+    check(m1[1].content.includes("live A") && m1[1].content.includes("file episodes"), "trailing user carries both");
+
+    // Base SvAiService spacer path for any provider that opts into requiresAlternatingRoles() === true.
+    const alternating = SvGlobals.get("SvOpenAiService").clone();
+    alternating.requiresAlternatingRoles = () => true;
+    const mAlt = [
+        { role: "user", content: "stored player text" }
+    ];
+    alternating.appendEphemeralUserContent(mAlt, "<standing-view>live alt</standing-view>");
+    check(mAlt.length === 3, "alternating provider: user, spacer, user-trailer");
+    check(mAlt[1].role === alternating.assistantRoleName() && mAlt[1].isEphemeral === true && mAlt[1].content.length > 0,
+        "spacer is a non-empty ephemeral assistant note");
+    check(mAlt[2].role === alternating.userRoleName() && mAlt[2].isEphemeral === true, "trailer is an ephemeral user");
+    alternating.appendEphemeralUserContent(mAlt, "<system-reminder>file episodes</system-reminder>");
+    check(mAlt.length === 3 && mAlt[2].content.includes("live alt") && mAlt[2].content.includes("file episodes"),
+        "alternating provider: second append concatenates into the single trailing user");
 
     // Alternating provider, last stored role is assistant → no spacer needed.
     const m2 = [
@@ -217,12 +235,83 @@ function testStripLocalMessageFields () {
     check(req.bodyJson().messages.length === 4, "messages themselves are untouched (flag removal only)");
 }
 
+function testGeminiEphemeralPartsMerge () {
+    console.log("\nGemini prepareToSendRequest: ephemeral trailer folds into parts, preserving last model checkpoint");
+    const gemini = SvGlobals.get("SvGeminiService").shared();
+    const prepare = (messages) => {
+        const req = SvGlobals.get("SvGeminiRequest").clone();
+        req.setBodyJson({ messages });
+        gemini.prepareToSendRequest(req);
+        return req.bodyJson();
+    };
+
+    // Two consecutive turns: R1 ends at user turn [U1, VIEW1]; R2 extends with M1, [U2, VIEW2].
+    const m1 = [
+        { role: "system", content: "SYS" },
+        { role: "model", content: "M0" },
+        { role: "user", content: "U1" }
+    ];
+    gemini.appendEphemeralUserContent(m1, "<standing-view>V1</standing-view>");
+    const body1 = prepare(m1);
+
+    const m2 = [
+        { role: "system", content: "SYS" },
+        { role: "model", content: "M0" },
+        { role: "user", content: "U1" },
+        { role: "model", content: "M1" },
+        { role: "user", content: "U2" }
+    ];
+    gemini.appendEphemeralUserContent(m2, "<standing-view>V2</standing-view>");
+    const body2 = prepare(m2);
+
+    check(body1.contents.length === 3, "R1 has 3 contents: kickoff, M0, and combined [U1, V1] (no <no-op> spacer)");
+    check(body1.contents.every(c => c.parts.every(p => p.text !== "<no-op></no-op>")),
+        "R1 contains no synthetic <no-op></no-op> model turn");
+    check(
+        body1.contents[2].role === "user" && body1.contents[2].parts.length === 2 &&
+        body1.contents[2].parts[0].text === "U1" && body1.contents[2].parts[1].text === "<standing-view>V1</standing-view>",
+        "R1 folds ephemeral trailer as a second part on the final user turn"
+    );
+    check(JSON.stringify(body1.contents.slice(0, 2)) === JSON.stringify(body2.contents.slice(0, 2)),
+        "R2 matches R1 byte-for-byte through the last model turn (M0) — Gemini's turn-boundary cache checkpoint");
+    check(body2.contents[2].role === "user" && body2.contents[2].parts.length === 1 && body2.contents[2].parts[0].text === "U1",
+        "R2 keeps stored U1 clean (without V1)");
+    check(!JSON.stringify(body1).includes("isEphemeral"), "Gemini wire body carries no isEphemeral field");
+
+    // Vision parts array on the stored user message must not be mutated when folding the trailer.
+    const visionParts = [{ text: "look at this" }, { inline_data: { mime_type: "image/png", data: "AAAA" } }];
+    const mVision = [
+        { role: "system", content: "SYS" },
+        { role: "model", content: "M0" },
+        { role: "user", content: visionParts }
+    ];
+    gemini.appendEphemeralUserContent(mVision, "<standing-view>V</standing-view>");
+    const bodyVision = prepare(mVision);
+    check(visionParts.length === 2, "folding trailer does not mutate stored vision content array");
+    check(bodyVision.contents[2].parts.length === 3 && bodyVision.contents[2].parts[2].text === "<standing-view>V</standing-view>",
+        "vision user turn receives trailer as third part");
+
+    // Trailer immediately after a stored model turn becomes its own user turn.
+    const mAfterModel = [
+        { role: "system", content: "SYS" },
+        { role: "model", content: "M0" }
+    ];
+    gemini.appendEphemeralUserContent(mAfterModel, "<standing-view>V</standing-view>");
+    const bodyAfterModel = prepare(mAfterModel);
+    check(
+        bodyAfterModel.contents.length === 3 && bodyAfterModel.contents[2].role === "user" &&
+        bodyAfterModel.contents[2].parts[0].text === "<standing-view>V</standing-view>",
+        "after a stored model turn, trailer is its own user turn"
+    );
+}
+
 (async () => {
     await boot();
     testAppendShapes();
     testAnthropicMergeIsolation();
     testMarkerPlacement();
     testStripLocalMessageFields();
+    testGeminiEphemeralPartsMerge();
     console.log("\n" + passed + " passed, " + failed + " failed");
     process.exit(failed === 0 ? 0 : 1);
 })().catch((e) => {
