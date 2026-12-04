@@ -185,7 +185,12 @@
             return true; // reveal never-shown messages (tool results, system)
         }
 
-        if (this.speakerName() === "Tool Call Results") { // temporary to hide tool call results from non-dev users
+        // A message marked not for the user stays out of the chat: tool
+        // results, runtime-event reports ("Runtime Events"), the "Continue."
+        // nudges. This used to test for the speaker name "Tool Call Results"
+        // alone, so a runtime-event report showed as raw JSON in every
+        // assistant chat that received one (2026-12-04).
+        if (!this.isVisibleToUser() || this.speakerName() === "Tool Call Results") {
             return false;
         }
 
