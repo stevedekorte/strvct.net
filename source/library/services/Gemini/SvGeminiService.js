@@ -47,6 +47,19 @@
                 "notes": "The GM's model since 2026-11-15 ($1.50/$7.50 per MTok; cache read $0.075, implicit only). Thinking tokens bill as output."
             },
             {
+                // Google's model and pricing pages (retrieved 2026-12-04):
+                // stable code gemini-4-neon; $3.00/$15.00 per MTok, cache read
+                // $0.15 (implicit caching only), no intro rate or over-200k
+                // tier. Output pricing covers thinking tokens. Window is
+                // 1,048,576 (input and output together); capped here like the
+                // other game models.
+                "name": "gemini-4-neon",
+                "title": "Gemini 4 Neon",
+                "inputTokenLimit": 200000,
+                "outputTokenLimit": 65536,
+                "notes": "$3/$15 per MTok; cache read $0.15, implicit only. Thinking tokens bill as output. Thinking levels low|medium|high|xhigh."
+            },
+            {
                 // Rates at https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon
                 // (retrieved 2026-10-16): $2.00/$10.00 per MTok intro through
                 // 2026-11-30 (then $4.00/$20.00); cache read $0.10 (implicit
