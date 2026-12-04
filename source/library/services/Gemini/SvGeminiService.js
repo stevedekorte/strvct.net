@@ -517,14 +517,64 @@
     }
 
     /**
-   * @description Gemini's contents mapping asserts user/model roles and two
-   * consecutive user contents can fail, so an ephemeral user trailer after a
-   * stored user message needs a (model-role) spacer.
+   * @description False: contentsForMessages folds a trailing ephemeral user
+   * message onto the preceding user turn's parts array, so no model-role
+   * "<no-op></no-op>" spacer is needed between a stored user message and an
+   * ephemeral trailer. It used to return true, and that ephemeral "<no-op>"
+   * became the last model turn in every request — where Gemini 4's implicit
+   * cache places its conversation checkpoint. On the next request the real
+   * model reply replaced "<no-op>", busting the history cache on every turn
+   * except the rare ones where the model itself replied "<no-op></no-op>"
+   * (prod ledger + live Hydrogen probe, 2026-12-04).
    * @returns {Boolean}
    * @category Request Handling
    */
     requiresAlternatingRoles () {
-        return true;
+        return false;
+    }
+
+    /**
+     * @description Converts one message's content (string or vision parts array)
+     * into a fresh Gemini parts array. Copying array content ensures merging a
+     * trailing ephemeral user message never mutates a stored message's array.
+     * @param {Object} message
+     * @returns {Array<Object>}
+     * @category Request Preparation
+     */
+    partsForMessage (message) {
+        if (Array.isArray(message.content)) {
+            return message.content.slice();
+        }
+        return [{ text: message.content }];
+    }
+
+    /**
+     * @description Maps conversation messages into Gemini's `contents` array.
+     * A trailing ephemeral user message (e.g. a standing view) after a user
+     * turn is appended as extra parts on that turn instead of starting a
+     * consecutive user turn or inserting a synthetic model spacer, keeping
+     * Gemini's implicit cache checkpoint on the last real model turn.
+     * @param {Array<Object>} messages
+     * @returns {Array<Object>}
+     * @category Request Preparation
+     */
+    contentsForMessages (messages) {
+        const contents = [];
+        messages.forEach((message) => {
+            const role = message.role.toLowerCase();
+            assert([this.assistantRoleName(), this.userRoleName()].includes(role), "Invalid message role: " + message.role);
+            const parts = this.partsForMessage(message);
+            const previous = contents.length ? contents[contents.length - 1] : null;
+            if (message.isEphemeral === true && role === this.userRoleName() && previous && previous.role === role) {
+                previous.parts.push(...parts);
+                return;
+            }
+            contents.push({
+                role: role,
+                parts: parts
+            });
+        });
+        return contents;
     }
 
     /**
@@ -582,29 +632,11 @@
 
         //assert(geminiBody.system_instruction, "System instruction is required");
 
-        geminiBody.contents = messages.map((message) => {
-            let role = message.role.toLowerCase();
-            assert([this.assistantRoleName(), this.userRoleName()].includes(role), "Invalid message role: " + message.role);
-
-            // Handle both string content and array content (for vision API).
-            // `parts` is a repeated field: ALWAYS an array. Gemini's JSON
-            // parser used to accept a bare {text} object here and stopped on
-            // 2026-09-14 ("Request contains an invalid argument", 400) — every
-            // new session on dev and prod failed until this was an array.
-            let parts;
-            if (Array.isArray(message.content)) {
-                // Content is already an array of parts (e.g., for vision API with text + images)
-                parts = message.content;
-            } else {
-                // Content is a simple string, wrap it in the parts format
-                parts = [{ text: message.content }];
-            }
-
-            return {
-                role: role,
-                parts: parts
-            };
-        });
+        // `parts` is a repeated field: ALWAYS an array. Gemini's JSON parser
+        // used to accept a bare {text} object here and stopped on 2026-09-14
+        // ("Request contains an invalid argument", 400) — every new session on
+        // dev and prod failed until partsForMessage wrapped strings in an array.
+        geminiBody.contents = this.contentsForMessages(messages);
 
 
         // remove messages with empy content
