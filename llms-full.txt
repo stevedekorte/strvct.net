@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-11-23 · 018553fb
+Site build: STRVCT · 2026-12-01 · 6a11b1f1
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -6033,6 +6033,9 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [JSON Schema](JSON%20Schema/index.html)
 - [Cleanup Notes](Cleanup%20Notes/index.html)
 - [Promise-Wrapped Slots](Promise-Wrapped%20Slots/index.html)
+- [Sv Companion View](Sv%20Companion%20View/index.html) — Framework side of the companion panel: any node can declare a companion, owned and laid out by the stack's detail view.
+- [Boot Loading View](Boot%20Loading%20View/index.html) — Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
+- [Summary Format Templates](Summary%20Format/index.html) — Status: phase 1 (template rendering) implemented 2026-08-06; phase 2 (structured editing UI) planned, not started.
 
 ## Later
 
@@ -6041,6 +6044,8 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Accessibility Testing & Tuning](Accessibility%20Testing%20%26%20Tuning/index.html)
 - [Case Studies](Case%20Studies/index.html)
 - [Records Server](Records%20Server/index.html) — A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
+- [Table Arrangement](Table%20Arrangement/index.html) — Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
+- [Navigation Feedback](Navigation%20Feedback/index.html) — Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
 
 ## Ideas & Directions
 
@@ -6300,6 +6305,75 @@ Several other plans intersect with async navigation:
 - **[Graph Database](../Graph%20Database/)** would introduce query-based node retrieval, which naturally produces async results.
 
 Lazy slots were implemented, but synchronously: a pool's records are in memory once it opens, so loading an object needs no await. What remains genuinely async is opening another pool (`asyncResolveFar`) and fetching from a server, and that is where this direction would start if it is ever needed.
+
+
+---
+
+<!-- Page: docs/Plans/Boot Loading View -->
+Source: /docs/Plans/Boot%20Loading%20View/
+
+# Boot Loading View
+
+Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
+
+How the strvct boot progress bar (title, bar, subtitle shown while resources load) gets a clean customization surface: the **framework owns the default look**, and an app overrides just the knobs it cares about — fonts, bar height/width, corner rounding, colors — with a small CSS declaration. Unset knobs keep the default.
+
+> Status (2026-11-02): **implemented and in use; on prod.** Since 2026-07-04: `app.html` matches the landing page instead of HoeflerTitling — Cormorant Garamond, warm ink, antique-gold 2px square bar, 12em wide (`b6bf9cf61`, 2026-07-04); the view closes on the first navigation render rather than app init (`eaec60def`, 2026-07-08); a token cleanup replaced the `--sv-boot-*` reads with literals and Steve saw the deployed boot screen lose its style, so the reads were restored (strvct `c35a2769`, app `84c868ef2`, 2026-08-09) — which also settles the visual check on a deployed build; the window error panel got its own `--sv-boot-panel-*` tokens (strvct `2c34d3bb`, 2026-09-30); a browser without IndexedDB (Safari Lockdown Mode) gets a message in the loading view instead of a stack trace (strvct `285edc4e`, 2026-10-27). The Deferred items below are still deferred.
+
+> Earlier status (2026-07-04): **implemented** (strvct `576771c8`, app adoption `359b9810`). `SvBootLoadingView` injects framework-default markup when the host page provides none, styled via `--sv-boot-*` CSS custom properties; Uo's `app.html` dropped its copy-pasted boilerplate and declares HoeflerTitling (preloaded, `font-display: block`). Fill width is percentage-based so geometry customization can't break the fill math. Pending: visual verification on a deployed build.
+
+## The problem
+
+`SvBootLoadingView` (a boot file — it runs before the framework, themes, or app code exist) only *found* elements by id; the actual markup and all its inline styles lived **copy-pasted in every host page** (`app.html` and any other booting page). Consequences:
+
+- There was no "default style" in the framework at all — the default was whatever your copy of the boilerplate said.
+- Customizing meant editing raw inline styles in HTML, per page.
+- The bar fill math (`width = 10 × ratio em`) silently assumed the boilerplate's `8em` track — change the geometry and the fill overflows.
+
+## The design: framework default + CSS custom properties
+
+Two pieces:
+
+1. **strvct owns the markup.** `SvBootLoadingView.createElementIfAbsent()` injects the standard structure (title / bar track / fill / subtitle) plus a `<style>` block when the host page has no `#loadingView`. A page that *does* provide one is used untouched (legacy path, zero migration pressure). Injection runs at most once and never after close, so late `setTitle`/`setBarRatio` calls can't resurrect a dismissed view.
+2. **Every visual knob is a CSS custom property with the default as its fallback** — the platform-native mechanism for exactly the "override if declared, default otherwise" contract:
+
+| Variable | Default | Controls |
+| --- | --- | --- |
+| `--sv-boot-font-family` | `sans-serif` | title + subtitle font |
+| `--sv-boot-text-color` | `white` | title + subtitle color |
+| `--sv-boot-bar-width` | `8em` | track width |
+| `--sv-boot-bar-height` | `0.5em` | track + fill height |
+| `--sv-boot-bar-radius` | `0.25em` | corner rounding (`0` = square) |
+| `--sv-boot-bar-color` | `white` | fill color |
+| `--sv-boot-bar-track-color` | `#666` | track color |
+
+An app's entire customization is a declaration anywhere in its host HTML:
+
+```html
+<style>
+:root {
+    --sv-boot-font-family: 'HoeflerTitling', serif;
+    --sv-boot-bar-radius: 0;      /* square edges */
+    --sv-boot-bar-height: 2px;
+}
+</style>
+```
+
+**Why CSS variables over a JS config object** (`window.SvBootTheme = {…}`): no ordering guarantees needed (declare anytime, even after render — it restyles live), inspectable in devtools, fallback semantics built into `var()` rather than merge logic to maintain, and it matches the customization idiom the rest of the view system already uses (nodes defining CSS variables applied to views).
+
+## The font wrinkle (and Uo's resolution)
+
+A custom `font-family` only renders during boot if the font is **available during boot** — and strvct's own font resources ride the CAM bundle, registered too late. The resolution costs nothing: the host page declares its own `@font-face` + `<link rel="preload" as="font" crossorigin>` in `<head>`. Uo's fonts were already served as direct URLs (`app/styles/fonts.css`), so the boot-time declaration hits the same URL and the browser cache absorbs the "duplicate" load entirely. `font-display: block` on the boot face — briefly-invisible text beats a fallback font that swaps mid-progress.
+
+## Host-page lifecycle consequence
+
+Boot scripts are ES modules (deferred), so the injected loading view now **appears after `DOMContentLoaded`** rather than existing from first parse. Any host-page logic keyed on the loading view (Uo's loading-shell fade, which uses `#loadingView` removal as the boot-complete signal) must watch for *appear-then-remove*, not just remove. `app.html`'s watcher was reworked accordingly, with a failsafe timeout so a stalled boot never traps the user behind the shell.
+
+## Deferred
+
+- **Vertical/layout customization** (bar position, panel size) — the same mechanism extends one variable at a time when wanted.
+- **Migrating other host pages** — any remaining pages with their own boilerplate keep working via the legacy path; delete their markup opportunistically.
+- **A strvct-side theme registry** for boot UI is deliberately NOT planned — CSS variables are the whole interface; anything richer belongs to the post-boot theme system.
 
 
 ---
@@ -8124,6 +8198,147 @@ The same boundary seen from the other side: the framework must not know the app 
 
 ---
 
+<!-- Page: docs/Plans/Navigation Feedback -->
+Source: /docs/Plans/Navigation%20Feedback/
+
+# Navigation Feedback
+
+Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
+
+> Status (2026-08-07): **design only, nothing built.** The mechanism is confirmed in code; the *cause of the latency* is not yet measured, and one constraint (deep navigation is a synchronous recursive walk) rules out the simplest version of the fix.
+
+Tapping a tile produces no visible response until the next column is fully built. If that takes a moment, the app looks frozen and the tap looks dropped, so the natural reaction is to tap again. Some delay is unavoidable when the next node genuinely has to load — the defect is the *absence of acknowledgement*, not the wait.
+
+Wanted, in order: the tile looks selected **immediately**, the next column shows it is working, and the content fills in when ready.
+
+## Why nothing paints today
+
+A tap runs start to finish inside one synchronous event turn:
+
+1. `SvTile_gestures.justTap()` → `column().didTapItem(this)`
+2. `SvTilesView_selection.js:73` — `anItem.activate()` sets `isSelected`. Because that slot is `syncsToView`, this only **schedules** a view sync; it writes nothing.
+3. Same turn — `didChangeNavSelection()` → `SvStackView.js:554` → `syncFromNavSelection()` builds the next column and materializes its node.
+4. The turn unwinds, and only now does `SvEventManager.syncIfAppropriate()` run. It gates on `eventLevelCount() === 0`, so `SvSyncScheduler.fullSyncNow()` fires **after** step 3.
+
+So the selection style and the new column are flushed in the same pass and the browser gets **one** paint, after the load. There is no frame in which the tile looks selected and the next column is still empty. This is a structural consequence of end-of-turn syncing, not a missing style rule.
+
+Corroborating measurement already in hand, from a prod Safari log:
+
+```
+REPORT [long-event] {"durationMs":1429, "event":"MouseEvent",
+                     "handler":"SvTitledTile_… ->SvTapGestureRecognizer.onMouseUp"}
+```
+
+## The trap in the obvious fix
+
+The tempting one-liner is to defer step 3 — `scheduleMethod("didChangeNavSelection")` instead of calling it inline. **That does not work, and it is worth writing down so nobody spends an afternoon on it.**
+
+`SvSyncScheduler.fullSyncNow()` loops `while (this.actionCount())`, so an action scheduled *during* a flush is processed in that same flush. Deferring through the framework's own scheduler keeps everything inside one JS turn, and the browser still never paints. (This is also why a boot can legitimately show seven `processSets` passes.)
+
+Getting a paint requires yielding to the event loop for real — a macrotask. And per the [rAF hazard](../../../CLAUDE.md), it must **not** be a bare `requestAnimationFrame` await: rAF never fires in a background tab or the playtest container, so unraced it would hang navigation completely in exactly the environment used for automated playtests. A `setTimeout(…, 0)`, or a timeout-raced rAF.
+
+## The constraint that shapes everything
+
+**Deep navigation is a synchronous recursive walk and must stay one.** `SvStackView.selectNodePathArray()` selects a tile, then immediately does `const childStack = this.nextStackView()` and recurses into it. It depends on the next column existing *synchronously* after selection.
+
+Its callers are the paths that would break:
+
+- `SvBrowserView.selectNodePathString()` / `selectNodePathArray()`
+- the `onRequestNavigateToNode` observation
+- `UoUserInterface.js:399,409`
+- the breadcrumb navigation, and the `createNewCharacter` → Character Assistant handoff (which already needed a deep-nav retry fix once)
+
+So the yield **cannot** live in `didTapItem` or `didChangeNavSelection`, both of which are shared with programmatic navigation. It has to be scoped to the interactive tap entry point only, leaving the programmatic path exactly as it is. Two entry points, two behaviors, one shared implementation underneath.
+
+This is the finding that makes this a plan rather than a patch.
+
+## What is actually slow — unmeasured
+
+Not yet known, and the plan should not pretend otherwise. Candidates:
+
+- **Synchronous local materialization.** `SvStoreRef.unref()` is `this.store().objectForPid(this.pid())` — synchronous. A large subtree resolves as straight-line main-thread work.
+- **View construction** for a column with many tiles.
+- **An async cloud read.** The same log shows `4322ms` on `/api/nodes/read-node`, so this is real for cloud-backed nodes.
+
+The difference matters, because **for synchronous work no spinner can animate** — the main thread is blocked. A static skeleton that painted *before* the block is honest; an animated spinner is not. And the mix determines whether stage 3 below is "wait for a callback" or "make this load actually async", which is a much larger change.
+
+Caveat on the numbers: several long-event durations in that session (14.9s, 8.8s on a *mouse move*) are almost certainly inflated by a paused Safari Web Inspector — `recordCompletedEvent` measures raw `performance.now()` wall-clock and nothing subtracts paused time. **The 1429ms tap should be re-measured with no inspector attached before it is treated as the real cost.**
+
+## Design
+
+Three stages, each independently useful, in the order they pay off.
+
+### Stage 1 — acknowledge the tap
+
+Commit the selection, yield one macrotask, then run the navigation. Fixes "did my click register?" regardless of what the latency turns out to be, and is the whole of the user-visible win if loads are mostly fast.
+
+- Scoped to the tap path only (see the constraint above).
+- Needs re-entrancy handling: if a second tap arrives during the yield, the later selection must win and the stale pending navigation must be dropped, not run. Otherwise two column builds race.
+- `syncFromNodeNow()` (`SvNodeView.js:449`) already exists if a targeted flush is preferable to waiting for the end-of-turn pass.
+
+### Stage 2 — a loading state on the next column
+
+The column exists as soon as selection changes; when its node is not materialized it should render a skeleton rather than blank. Blank reads as "empty", which is the other half of the complaint.
+
+**There is no spinner or skeleton view in the framework today** — `SvBootLoadingView` is boot-only. This is net-new view code, not wiring.
+
+Two sub-decisions:
+
+- **Delay before showing it.** Showing a skeleton for one frame on a fast navigation is worse than the pause it replaces — it flickers. Wanted: only appear if the load exceeds roughly 150 ms, which means a timer that is usually cancelled.
+- **Stale content or empty?** `didTapItem` already calls `unselectTilesInNextColumn()`. Keeping the previous column's content visible-but-dimmed until the new content arrives is calmer than clearing to a skeleton, but risks the user reading stale content as current. Leaning dimmed-stale for a same-shape navigation and skeleton for a cold one, but this is a judgement call to settle before building.
+
+### Stage 3 — fill in on arrival
+
+Largely how the view layer already behaves, **provided** the placeholder is a real view state that a later notification replaces, rather than an empty column nothing re-syncs. For the async cloud path this needs a completion signal; for the synchronous path the content is simply there in the next turn.
+
+## Issues to settle before building
+
+1. **Programmatic navigation must not change.** Non-negotiable, per the constraint above. A test should pin it: a deep `selectNodePathString` still resolves within one turn.
+2. **Re-entrancy.** Rapid taps, and arrow-key navigation where a held key generates many events. Coalesce to the latest selection.
+3. **Focus ordering.** `didTapItem` calls `anItem.focus()`. If navigation is deferred, focus moves before the target content exists — keystrokes in that window need a defined destination.
+4. **Existing e2e specs.** Any spec that clicks a tile and immediately asserts on the next column will need to await it. The blast radius should be measured before the change lands, not discovered in CI.
+5. **Boot-time path restoration.** Restoring the last nav path walks the tree with the same machinery. It must keep using the synchronous path — if it were deferred, each step would become an async hop and the retry logic that already exists there would get harder.
+6. **No new forced layout.** Skeleton insertion and removal must follow the [DOM read/write rule](../../../CLAUDE.md) — no measuring after writing — and be checked with `?thrash=1`. A navigation-time reflow would trade one stall for another.
+7. **One extra frame on every navigation.** The yield costs ~16 ms even when the load is instant. Acceptable for acknowledgement, but it means fast navigation gets very slightly slower in exchange for always feeling responsive.
+8. **Model/view separation.** "Is this column still loading" is view state and must not become an `isLoading` slot on a model node. The legitimate model-side question is whether a slot's value is still an unresolved `SvStoreRef`, which is a store query. Worth being deliberate here — this is exactly the boundary that gets crossed by accident.
+
+## Measure first
+
+Before any of it: instrument navigation latency and re-measure with no inspector attached. Wanted per navigation — time to selection paint, time to content paint, and whether the materialization was local or a cloud read. That says whether stage 1 alone is sufficient, whether the 150 ms skeleton threshold is ever reached, and gives a before/after number rather than an impression.
+
+## Picking this up cold
+
+Notes for a session that starts here with no memory of the discussion.
+
+**Nothing has been built.** No code changed for this plan. The only artifact is this page.
+
+**Read these three places first, in this order** — they are the whole mechanism and it is not obvious from either end:
+
+1. `SvTilesView_selection.js` `didTapItem()` — `activate()` only *schedules* a sync
+2. `SvStackView.js:554` `didChangeNavSelection()` → `syncFromNavSelection()` — the inline column build
+3. `SvEventManager.syncIfAppropriate()` — gates on `eventLevelCount() === 0`, so the flush is strictly after (2)
+
+**Do not re-derive these two conclusions; both cost real time to establish:**
+
+- `scheduleMethod`/scheduler deferral does **not** produce a paint. `fullSyncNow()` loops `while (actionCount())`, so work scheduled during a flush joins that flush. Only a macrotask yield works, and not a bare rAF (playtest container).
+- `selectNodePathArray()` recurses into `nextStackView()` synchronously. Programmatic navigation therefore **cannot** be deferred, so the yield belongs at the tap entry point only, not in `didTapItem`/`didChangeNavSelection` which both paths share.
+
+**Do not trust the latency numbers in the prod log that prompted this** (1429ms tap, and especially 14.9s / 8.8s elsewhere). `SvEventManager.recordCompletedEvent()` measures raw `performance.now()` wall-clock and nothing subtracts debugger pause time, and that session had a Safari Web Inspector attached. Re-measure with no inspector before sizing anything. Separately: a probe that reports debugger pauses as application slowness is its own defect worth fixing, since it teaches you to discount the reports that matter.
+
+**Start with the measurement step**, not stage 1. It decides whether stage 1 alone is the entire user-visible win, and whether the 150 ms skeleton threshold is ever crossed. Building stage 2 first risks writing skeleton views for a delay that turns out to be 40 ms.
+
+**Related work in flight:** the Uo Theme plan touches tile and column CSS. A skeleton/loading state needs theme tokens rather than hardcoded colors — check that plan's token set before inventing any.
+
+## Tests
+
+- Deep `selectNodePathString` still resolves synchronously (pins issue 1).
+- Two taps in quick succession end with the second tile selected and one column build, not two.
+- A tap on a slow node paints selection before content — assert ordering, not wall-clock.
+- `?thrash=1` clean across a navigation.
+
+
+---
+
 <!-- Page: docs/Plans/Promise-Wrapped Slots -->
 Source: /docs/Plans/Promise-Wrapped%20Slots/
 
@@ -8223,6 +8438,204 @@ If a promise-wrapped slot is also stored (`setShouldStoreSlot(true)`), the persi
 - How should promise-wrapped slots interact with JSON serialization — should derived values be excluded from `serializeToJson()` by default?
 - Could the dependency system be extended to handle multiple dependencies or dependency chains?
 - When the setter assigns a value while a computation is running, the computation's result replaces it. Should the assigned value win instead?
+
+
+---
+
+<!-- Page: docs/Plans/Summary Format -->
+Source: /docs/Plans/Summary%20Format/
+
+# Summary Format Templates
+
+Status: **phase 1 (template rendering) implemented 2026-08-06; phase 2 (structured editing UI) planned, not started.**
+
+## Motivation
+
+Slot/node summaries were composed from four interacting knobs on `SvSummaryNode`: a `summaryFormat` enum (`"none" | "key" | "value" | "key value" | "key: value" | "value key"`), `hasNewLineSeparator`, `hasNewlineBeforeSummary`/`hasNewlineAfterSummary`, and a `nodeSummarySuffix` magic value (`"newline"` → `<br>`). Expressing anything outside the enum (e.g. `foo {value} ({key})` with a trailing parenthetical) was impossible, and the knobs interact non-obviously.
+
+## Design: one template string
+
+`summaryFormat` becomes a freeform **template** using `{key}` / `{value}` tokens:
+
+```
+"{key}: {value}"          → "Health: 10"
+"foo {value} ({key})\n"   → "foo 10 (Health)\n"
+```
+
+- **Explicit `{}` delimiters** (not bare `key`/`value` words): unambiguous in both directions, literals may contain the words "key"/"value", and the future structured editor can parse any template back losslessly.
+- **`\n` escape**: the two-character sequence `\n` in a template renders as a newline (typeable in a single-line inspector field).
+- **Single-pass tokenization** (`split` on the token pattern), never chained `.replace` — inserted data is never re-scanned, so data containing `{key}`/token-like text cannot inject.
+- **Rendering lives in `SvSummaryFormat`** (`strvct/source/library/node/nodes/SvSummaryFormat.js`), a small value object: `fromString()` (cached), `apply(key, value)`. `SvSummaryNode.summary()` delegates to it.
+
+### Legacy compatibility (no migration)
+
+The six enum strings are mapped to templates **at read time** — stored data and all ~350 call sites are untouched:
+
+| stored value | template (plus `hasNewLineSeparator` fold) |
+| --- | --- |
+| `none` | `""` |
+| `key` | `{key}` |
+| `value` | `{value}` |
+| `key value` | `{key} {value}` (separator `\n` when the legacy boolean is set) |
+| `key: value` | `{key}: {value}` / `{key}:\n{value}` |
+| `value key` | `{value} {key}` |
+
+`hasNewLineSeparator` only participates in this legacy fold; it is ignored for native templates (write the `\n` into the template instead). `hasNewlineBeforeSummary` / `hasNewlineAfterSummary` **remain live** as node-level wrappers applied outside the template — `newFieldForSlot` sets the after-newline on every generated field and those fields are transient (not stored), so the wrappers are load-bearing app-wide; folding them into templates is deferred to phase 2 cleanup.
+
+### Deliberate deviations from the design discussion
+
+1. **Empty-token rule is "first token required", not "any token empty hides".** Legacy `"key value"` renders the key even when the value is empty — inspector fields with empty values rely on this to keep showing their label. Parity wins: the summary hides iff the template's *first* token resolves empty; later empty tokens render as empty strings. (The stricter rule would have blanked field labels across the app.)
+2. **Duplicate tokens are allowed at render time** (each occurrence substitutes; single-pass, so it's safe). Non-repetition only matters for phase 2's five-part decomposition, which will normalize or reject duplicates when it arrives.
+
+### validValues removed from the slot
+
+Freeform templates require dropping `setValidValues` from the `summaryFormat` slot: the options-field machinery **silently coerces off-list values back to the init value** (this erased the theme-token state colors — see the Uo Theme plan's selection-highlight postmortem). The inspector field becomes plain text.
+
+## Phase 2 (planned, structured editing — parse-back)
+
+Captured from design discussion 2026-08-06, to be planned in detail later:
+
+- Since each token appears at most once, every template decomposes canonically into five parts: `literal-before, tokenA, literal-between, tokenB, literal-after`. The structured editor is a field-node projection over those parts.
+- Convenience widgets (separator picker, wrap-in-parens/brackets toggles, newline-count pickers) are **preset-pattern lenses with custom fallback**: they read by pattern-testing the flanking literals against a declared preset vocabulary, display "custom" on no match, and write by idempotent rewrite. Open text fields remain ground truth; nothing but the template string persists.
+- Hazards already identified: projection slots must tolerate off-list values (the validValues coercion trap), and preset-stripping must consult a bounded wrapper vocabulary.
+
+
+---
+
+<!-- Page: docs/Plans/Sv Companion View -->
+Source: /docs/Plans/Sv%20Companion%20View/
+
+# Sv Companion View
+
+Node-protocol-driven companion panel (framework side)
+
+A framework feature letting any node declare a **companion panel** — a persistent panel shown alongside (or, in vertical orientations, beneath) that node's navigation content. The motivating case: a gameplay panel beside the Narration chat showing character sheets, maps, highlights, and reference material. The companion is driven by an optional node protocol (`nodeCompanionNode()`), following the same idiom as `headerNode()` / `footerNode()`, and is owned by the view layer — the node never references views.
+
+**Status (2026-07-07):** the three framework PRs — breadcrumb/browser cleanup, `SvDetailView` + companion panel, and the category-slot boot fix — **shipped to production** (`undreamedof.ai`). The companion is live: the narration chat shows a curated companion node via an embedded `SvBrowserView`. The framework side is essentially done; what remains here are small leaf behaviors (per-node companion sizing — `preferredLength` is a 380px constant, a per-node edge override, a visual pass on the dock/tab/overlay transitions, and a two-companion test). The app-side work — the curated tabs and #352 gameplay-panel reuse — now lives in the adopting app's own plan.
+
+## Architecture
+
+`SvStackView` is restructured to exactly two children: the nav column and a **detail view** — an always-present container owning everything past the nav. The detail view in turn manages exactly two children: the old `otherView` content and the companion, with the companion owning its own content view and collapse tab:
+
+```
+SvStackView
+├── navView
+└── detailView (SvDetailView)                ← always present; owns everything past the nav
+    ├── childStackView                       ← the old otherView content: child stack / inspector
+    └── companionView (SvCompanionView)      ← self-contained collapsible widget; node = nodeCompanionNode()
+        ├── contentView                      ← node's view (default SvBrowserView)
+        └── tabView (SvCompanionTabView)     ← collapsed form: title label + attention badge
+```
+Key properties:
+
+- **The companion is a self-contained collapsible widget.** Docked / tab / overlay are *its* modes, managed internally — from `SvDetailView`'s perspective it is one child whose width animates between panel width, tab width, and zero. Overlay stays contained too: the companion sits at tab width while its content view positions absolutely off its own edge.
+- **One node, one view.** `SvCompanionView` is an `SvNodeView` whose node is `nodeCompanionNode()`; its content view resolves through the standard node-view machinery (`nodeViewClassName`, defaulting to `SvBrowserView` — own breadcrumbs, sender-scoped notifications, single-column compaction at panel width), and its tab reads the *same* node's `title()` and badge protocol.
+- **Width arbitration is internal and explicit.** `SvDetailView`'s one job is dividing space between its two children along the stack's axis: it asks the companion for preferred/minimum widths and tells it how much it got; the companion decides internally whether that means docked or tab. This replaces the after-the-fact ResizeObserver sensing of the prototype.
+- **Recursion transparency (caveat).** The old otherView content participates in the Miller-column recursion (`nextStackView()`, `navViewSubchain()`, the compaction walk). `SvDetailView` must be transparent to that walk — forwarding methods, kept thin.
+- **Orientation-neutral.** `SvDetailView` lays out its children along the stack's existing direction (`right` / `down`) — companion beside the columns in a horizontal stack, beneath the content in a vertical/mobile one, the tab hugging whichever edge the companion collapsed toward. The state machine is axis-independent; a per-node edge override (`nodeCompanionEdge()`-style hint) can come later if needed.
+
+## Resolved decisions (2026-06-12)
+
+- **Vocabulary:** the panel is the *companion* — `nodeCompanionNode()` → `detailView.companionView()` (`SvCompanionView`), tab = `SvCompanionTabView`. "Companion" names the relationship (belongs to the node, persists regardless of selection), so neither orientation nor collapse-state ever contradicts the name.
+- **"Detail" names the container,** not the panel: `otherView` is replaced by an always-present `detailView` (`SvDetailView`) that manages the child stack and the companion. This retires the vague `otherView` name (its content slot becomes `childStackView`) and resolves the old master–detail naming collision by commitment.
+- **The companion owns its content view and tab.** The collapse state machine is the companion's own behavior; bundling the tab inside makes it a self-contained widget, keeps tab and content wired to one node, and reduces `SvDetailView` to a two-child arbiter.
+- **Protocol is a method, not a stored slot** — the Uo case computes its value (`session.gameplayPanel()`); a stored-slot convenience can come later.
+
+## Open questions — resolved with defaults (2026-06-13)
+
+All three were leaf behaviors, not structural choices; each shipped with a reasonable default and remains swappable without restructuring.
+
+- **Collapsed-tab geometry** → edge tab + slide-over overlay; collapse state is session-local view state (not persisted per node).
+- **Arbitration policy** → the companion always yields (collapses to tab) when the child stack needs the space; no node priority hint.
+- **Multiple companions** → allowed (any answering stack in the subchain gets one — restricting would be extra code); tested with one, no two-companion test yet.
+Still genuinely open: per-node companion sizing (`preferredLength` is a 380px constant), a per-node edge override (`nodeCompanionEdge()`-style), and a visual pass on the dock/tab/overlay transitions.
+
+
+---
+
+<!-- Page: docs/Plans/Table Arrangement -->
+Source: /docs/Plans/Table%20Arrangement/
+
+# Table Arrangement
+
+Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
+
+**Status (2026-11-09): DESIGN PROPOSED, nothing built.** The scope and the overall shape were agreed in discussion (below, *Decided*). The mechanics are a proposal for review, and the open questions are open.
+
+## The idea
+
+A list of items that share a class (inventory, a party roster, a spell list) is often read as a table: one row per item, its short fields lined up in columns so they can be compared at a glance. Today the framework can show such a collection only as a column of summary tiles, where each item's fields are one navigation step away.
+
+A table is not a new kind of view. In the terms of the [Naked Objects paper](../../Naked%20Objects/index.html) it is an **arrangement**: the same subnodes in the same column, with their fields **aligned across siblings**. So this plan does not draw a table; it aligns the tiles the framework already draws.
+
+## Decided
+
+- **One hint names the role.** A node asks for its subnodes to be arranged as a table. It does not choose a view class.
+- **The framework picks the implementation from the kind of collection.** Three are foreseen:
+
+  | Collection | Implementation | Plan |
+  |---|---|---|
+  | Ordinary in-memory subnodes | **Aligned tiles**: every cell is a field tile | **This plan** |
+  | Large or windowed subnodes | A dense table renderer | Only if the aligned tiles prove too heavy; not planned |
+  | Query-backed pools (IndexedDB indexes, cloud SQL) | A query grid: rows are query results, sort and filter push down to the query | Last; its decisions (is it a kind of pool, access rules) wait until we focus on it |
+
+- **This plan covers the first only.**
+
+## Rules (proposed)
+
+### The hint
+
+Placement and arrangement are separate decisions (paper §3), so arrangement gets its own hint rather than a fourth value of `nodeChildrenLayout`:
+
+```javascript
+nodeChildrenArrangement () {
+    return "table"; // "list" (default) | "table"
+}
+```
+
+Kept separate, the two compose: a table can be a column's contents, or a section of an inline document (an inventory section in a character sheet).
+
+### Which fields are columns
+
+- **The row's class chooses them**, in order: `nodeTableColumnSlotNames()` on the row node, e.g. `["name", "count", "itemType", "rarity", "weight", "value"]`.
+- **Default** (no override): the row's visible subnode-field slots that hold a primitive value (string, number, boolean, option), in declaration order. Long text such as `description` belongs in the row's detail, so a class with long fields should name its columns.
+- **Headers** are the slots' labels, translated at the model→view boundary like any label.
+- **Mixed row classes**: columns come from the first row's class (open question 2).
+
+### Rows and cells
+
+- **A row is a tile** (`SvTableRowTile`, a sibling of `SvInlineSectionTile`): it holds a field tile for each column slot of its node, laid out horizontally.
+- **A cell is the ordinary field tile in a compact presentation**: the key is hidden (the header carries it), the value is shown, and padding and type come from theme tokens (`--sv-table-cell-*`). So editing (double tap, as in a column), validation, sync per node and theming are the field tile's, unchanged.
+- **A node-valued cell** (a reference or a child object) shows its title. Tapping it opens it in the next column, as any non-inlined tile does.
+- **A row is selectable as a list tile is**: tapping a row (not an editable value) selects it and opens its node in the next column. A table therefore composes with master-detail, and a row's full detail, including fields that are not columns, is one step away.
+- **Row actions** (delete, reorder by drag) are the tiles view's, as in a list.
+
+### Layout
+
+- The tiles view, in a new category `SvTilesView_table` (as `SvTilesView_inline`), becomes a CSS grid whose `grid-template-columns` comes from the column list. Each row tile spans every column and lays out its cells with `grid-template-columns: subgrid`, so cells align across rows **without any measuring**.
+- A header row is the first grid row, drawn by the tiles view from the column labels.
+- Column widths: `minmax(<min>, auto)`, with an optional per-column hint later. The CSS does the sizing, not code.
+- **Narrow widths**: the grid scrolls horizontally, with the first column pinned (`position: sticky`). Falling back to the list when the columns don't fit would need the container's width, which must not be measured per sync. If we want it, it reads a cached width (as `SvStackView.cachedRootWidth`) and is a later step.
+- DOM rules apply (strvct `CLAUDE.md` § *DOM Reads and Writes*): no geometry is read on sync, and `?thrash=1` stays clean with the table open and a field being edited.
+
+### Accessibility
+
+`role="table"`, `row`, `columnheader`, `cell`, through the `SvNodeView_accessibility` pattern. Arrow-key navigation between cells (`role="grid"`) is a later step; for now a row is one stop in the tile order, as in a list.
+
+## Milestones
+
+1. **Aligned rows, read and edit.** The hint, the column choice, `SvTableRowTile`, compact cells, the header, horizontal scroll with a pinned first column, row selection opening the next column. Verified in a developer-mode **Table Lab** (as the Inline Lab): columns aligned at 1600px and at 420px, an edit in place, a row opening its detail, `?thrash=1` clean. Plus an e2e spec.
+2. **Pilot: a character's inventory.** `UoItems` answers `"table"`; `UoItem` names its columns (name, count, type, rarity, weight, value). Check that the density is right and that a long inventory scrolls smoothly. **If the cells cannot be made compact or fast enough, record why here**: that is the evidence for the dense renderer.
+3. **Sorting.** Tapping a header sorts the rows as **view state**: it does not reorder the subnodes. Whether the choice is remembered (per node, per player) is open question 4.
+4. **Inside an inline document.** A table as a section of a character sheet. This depends on the sheet showing the character's own nodes rather than derived lines (see Inline Navigation, *Version 1 departs from the design*).
+
+## Open questions
+
+1. **The hint's name and values.** `nodeChildrenArrangement` with `"list"` / `"table"`, or another name? Does the wrapping grid in *Future Work › Tile Container Views* become a third value later?
+2. **Mixed row classes.** Use the first row's columns, the columns of the rows' nearest common class, or the union with empty cells?
+3. **Choosing columns.** A method on the row class (`nodeTableColumnSlotNames`), or a slot annotation (`setIsTableColumn(true)`)? The method keeps the order in one place, while the annotation sits beside each slot's other flags.
+4. **Remembering sort and column choices.** Not at all, per node, or per player? This is the paper's "user-chosen lenses" question applied to tables.
+5. **Narrow fallback.** Is horizontal scroll enough, or should a table become a list on a phone (needing the cached width above)?
 
 
 ---
