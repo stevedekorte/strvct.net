@@ -362,6 +362,7 @@
         json.messages = this.jsonHistory();
 
         request.setBodyJson(json);
+        request.setAnchoredEphemeralBlock(SvAnchoredEphemeralBlock.inMessageDicts(json.messages));
         return request;
     }
 
@@ -393,8 +394,24 @@
    * @param {SvAiRequest} aRequest - The request object.
    * @category Event Handling
    */
-    onRequestBegin (/*aRequest*/) {
+    onRequestBegin (aRequest) {
+        const block = aRequest ? aRequest.anchoredEphemeralBlock() : null;
+        if (block && this.conversation()) {
+            this.conversation().willSendAnchoredEphemeralBlock(block);
+        }
+    }
 
+    /**
+     * @description The provider accepted the request: the anchored block it
+     * carried (if any) becomes the conversation's, for that model.
+     * @param {SvAiRequest} aRequest - The request object.
+     * @category Event Handling
+     */
+    onRequestAccepted (aRequest) {
+        const block = aRequest.anchoredEphemeralBlock();
+        if (block && this.conversation()) {
+            this.conversation().commitAnchoredEphemeralBlock(block, aRequest.chatModel());
+        }
     }
 
     /**

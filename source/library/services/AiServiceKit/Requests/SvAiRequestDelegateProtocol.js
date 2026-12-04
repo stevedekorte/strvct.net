@@ -22,6 +22,16 @@
     }
 
     /**
+     * @description The provider accepted the request: its answer began (the
+     * first visible content), or it completed with none. Sent once per send,
+     * before the onStreamData that carries that content.
+     * @param {SvAiRequest} request - The request.
+     * @category Delegation
+     */
+    onRequestAccepted (request) {
+    }
+
+    /**
      * @description The response began streaming.
      * @param {SvAiRequest} request - The request.
      * @category Delegation

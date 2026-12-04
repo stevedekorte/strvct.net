@@ -26,10 +26,15 @@ function chatServices () {
     return services;
 }
 
-function newConversation (service) {
+/** A conversation with the system prompt and, unless withOpener is false, the GM's opening. */
+function newConversation (service, withOpener = true) {
     const conv = SvGlobals.get("SvAiConversation").clone();
     conv.service = () => service;
+    conv.chatRequestClass = () => SvGlobals.get("SvAiRequest"); // as preparedBody: every adapter, chat or not, prepares the generic request
     addMessage(conv, "system", "System prompt: run the game. <stable-prefix-end/> World: the Saltmarsh.");
+    if (!withOpener) {
+        return conv;
+    }
     addMessage(conv, "assistant", "Welcome, Ann. <tool-call>\n{\"callId\": \"call_0\", \"toolName\": \"patchClientState\", \"parameters\": {}}\n</tool-call>"); // a silent call: the callId note is on from the first request
     return conv;
 }
@@ -65,6 +70,31 @@ function preparedBody (conv, service) {
     request.setBodyJson({ model: "fixture-model", messages: composedDicts(conv) });
     service.prepareToSendRequest(request);
     request.stripLocalMessageFields();
+    return request.bodyJson();
+}
+
+/**
+ * One request through the real send path, without a network: a response
+ * message composes it (SvAiResponseMessage.newRequest — the anchored block
+ * rides the request), the adapter prepares it, onRequestBegin goes out, and,
+ * unless accepted is false, the provider "accepts" it (SvAiRequest.noteAccepted,
+ * what the first streamed content does) — which commits the block to the
+ * conversation. The response message leaves the history again, so the
+ * caller adds the reply it wants. Returns the body as sent.
+ */
+function sendRequest (conv, service, accepted = true) {
+    const response = SvGlobals.get("SvAiResponseMessage").clone();
+    response.setRole("assistant");
+    response.setConversation(conv);
+    conv.addSubnode(response);
+    const request = response.newRequest();
+    conv.removeSubnode(response);
+    service.prepareToSendRequest(request);
+    request.stripLocalMessageFields();
+    request.sendDelegateMessage("onRequestBegin");
+    if (accepted) {
+        request.noteAccepted();
+    }
     return request.bodyJson();
 }
 
@@ -115,6 +145,7 @@ module.exports = {
     composedDicts,
     preparedBody,
     preparedBodyString,
+    sendRequest,
     requestTexts,
     cacheIdentityString
 };

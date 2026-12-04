@@ -281,10 +281,22 @@
      * @category Request Handling
      */
     spacerDictsBetween (previous, next) {
-        const userRole = this.userRoleName();
         const needsSpacer = this.requiresAlternatingRoles() && previous && next
-            && previous.role === userRole && next.role === userRole;
+            && this.rendersAsUserTurn(previous) && this.rendersAsUserTurn(next);
         return needsSpacer ? [{ role: this.assistantRoleName(), content: this.ephemeralSpacerContent(), isEphemeral: true }] : [];
+    }
+
+    /**
+     * @description Whether a request dict goes out as a user turn, for role
+     * alternation: by default, when its role is the user role. A provider
+     * whose prepare step turns another role into a user turn (Gemini's system
+     * message becomes the opening user turn) says so here.
+     * @param {Object} dict - a request message dict
+     * @returns {Boolean}
+     * @category Request Handling
+     */
+    rendersAsUserTurn (dict) {
+        return dict.role === this.userRoleName();
     }
 
     /**

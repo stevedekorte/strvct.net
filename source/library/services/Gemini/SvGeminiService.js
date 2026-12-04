@@ -503,6 +503,19 @@
     }
 
     /**
+     * @description The system message goes out as the opening user turn too
+     * (placeSystemMessage: the part after the stable prefix and the kickoff
+     * line), so content placed right after it needs a spacer like after any
+     * user turn.
+     * @param {Object} dict - a request message dict
+     * @returns {Boolean}
+     * @category Request Handling
+     */
+    rendersAsUserTurn (dict) {
+        return super.rendersAsUserTurn(dict) || dict.role === this.systemRoleName();
+    }
+
+    /**
      * @description Text and an image as Gemini parts (passed through as-is by prepareToSendRequest).
      * @param {String} text
      * @param {String} mimeType

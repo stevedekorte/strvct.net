@@ -15,8 +15,14 @@
  * conversation drops it and places a fresh one after the newest stored
  * message. There is only ever one, and it is always current.
  *
- * Held in memory only (SvAiConversation.anchoredEphemeralBlock): after a
- * reload there is none, and the block is simply placed fresh.
+ * Composing a request never changes the conversation's block: placement is
+ * worked out from the block a provider last accepted (the conversation's
+ * anchoredEphemeralBlock, which records the model that carried it) and the
+ * request's messages. The composed block rides the request
+ * (SvAiRequest.anchoredEphemeralBlock, read back with inMessageDicts) and
+ * becomes the conversation's only when a provider accepts that request
+ * (SvAiConversation.commitAnchoredEphemeralBlock). Held in memory only: after
+ * a reload there is none, and the block is simply placed fresh.
  *
  * The request dicts it reads carry the local field `localMessageId` (set by
  * SvAiConversation.composeJsonHistory, stripped before send by
@@ -35,8 +41,13 @@
             slot.setAllowsNullValue(true);
         }
         {
-            const slot = this.newSlot("placementCount", 0); // requests composed with this block in place
-            slot.setSlotType("Number");
+            const slot = this.newSlot("carrierChatModel", null); // the model a sent request carried the block to; null: none yet
+            slot.setSlotType("SvAiChatModel");
+            slot.setAllowsNullValue(true);
+        }
+        {
+            const slot = this.newSlot("isSettledInRequest", false); // read from a request (inMessageDicts): it stayed where an accepted request had it
+            slot.setSlotType("Boolean");
         }
     }
 
@@ -100,36 +111,43 @@
     }
 
     /**
-     * @description Records that a request is being composed with the block in place.
-     * @returns {SvAnchoredEphemeralBlock}
-     * @category Placement
+     * @description The anchored block in composed request dicts, rebuilt from
+     * its dict (messageDict), or null when the request has none.
+     * @param {Array<Object>} messages - composed request dicts, local fields intact
+     * @returns {SvAnchoredEphemeralBlock|null}
+     * @category Request
      */
-    notePlaced () {
-        this.setPlacementCount(this.placementCount() + 1);
-        return this;
+    static inMessageDicts (messages) {
+        const dict = (messages || []).find(m => m && m.isAnchoredEphemeral === true);
+        if (!dict) {
+            return null;
+        }
+        return this.clone().setText(dict.content).setAnchorMessageId(dict.anchorMessageId || null).setIsSettledInRequest(dict.isSettledAnchor === true);
     }
 
     /**
-     * @description Whether an earlier request already carried the block,
-     * unchanged, where it is now: its bytes are in that request's cached
-     * prefix. A block placed fresh in this request is not (a cache mark on
-     * it would pay a write for content that may change next request).
+     * @description Whether a provider already received the block, unchanged,
+     * where it is now, from this model: its bytes are in that request's cached
+     * prefix. A block placed fresh is not (a cache mark on it would pay a
+     * write for content that may change next request).
+     * @param {SvAiChatModel} chatModel - the model the next request goes to
      * @returns {Boolean}
      * @category Placement
      */
-    isSettled () {
-        return this.placementCount() > 1;
+    isCarriedBy (chatModel) {
+        return this.carrierChatModel() !== null && this.carrierChatModel() === chatModel;
     }
 
     /**
      * @description The block's request dict: an ephemeral user message that
      * adapters never merge with any neighbour (SvAiService.canMergeMessageDicts).
      * @param {String} roleName - the service's user role name
+     * @param {Boolean} isSettled - an earlier accepted request carried it here (isCarriedBy)
      * @returns {Object}
      * @category Request
      */
-    messageDict (roleName) {
-        return { role: roleName, content: this.text(), isEphemeral: true, isAnchoredEphemeral: true, isSettledAnchor: this.isSettled() };
+    messageDict (roleName, isSettled) {
+        return { role: roleName, content: this.text(), isEphemeral: true, isAnchoredEphemeral: true, isSettledAnchor: isSettled, anchorMessageId: this.anchorMessageId() };
     }
 
 }.initThisClass());

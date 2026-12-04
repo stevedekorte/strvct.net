@@ -103,9 +103,9 @@ function testPrefixInvariant (service) {
     const name = service.svType();
     const conv = withView(fixture.newConversation(service), VIEW_A);
     fixture.addPlayerTurn(conv);
-    const n = fixture.preparedBody(conv, service);
+    const n = fixture.sendRequest(conv, service);
     fixture.addGmReplyAndToolResult(conv);
-    const n1 = fixture.preparedBody(conv, service);
+    const n1 = fixture.sendRequest(conv, service);
     check(startsWithThroughBlock(n, n1, VIEW_A), name + ": N+1 starts with N through the anchored block (view unchanged)");
     check(countOf(n1, "VIEW-A") === 1, name + ": N+1 carries the view exactly once");
     const texts = fixture.requestTexts(n1);
@@ -113,7 +113,7 @@ function testPrefixInvariant (service) {
     check(!texts[indexOfText(n1, VIEW_A)].text.includes("callId"), name + ": nothing volatile is merged into the anchored block");
 
     fixture.addPlayerTurn(conv, "I step through.");
-    const n2 = fixture.preparedBody(conv, service);
+    const n2 = fixture.sendRequest(conv, service);
     check(startsWithThroughBlock(n1, n2, VIEW_A), name + ": and N+2 (the next player turn) still starts with N+1 through the block");
 }
 
@@ -123,10 +123,10 @@ function testViewChanged (service) {
     const name = service.svType();
     const conv = withView(fixture.newConversation(service), VIEW_A);
     fixture.addPlayerTurn(conv);
-    fixture.preparedBody(conv, service);
+    fixture.sendRequest(conv, service);
     fixture.addGmReplyAndToolResult(conv);
     withView(conv, VIEW_B);
-    const n1 = fixture.preparedBody(conv, service);
+    const n1 = fixture.sendRequest(conv, service);
     const viewIndex = indexOfText(n1, VIEW_B);
     const resultIndex = indexOfText(n1, "\"total\": 14");
     check(countOf(n1, "VIEW-A") === 0 && countOf(n1, "VIEW-B") === 1, name + ": changed view → the old one is gone, the new one appears once");
@@ -139,12 +139,12 @@ function testAnchorGone (service) {
     const name = service.svType();
     const conv = withView(fixture.newConversation(service), VIEW_A);
     const player = fixture.addPlayerTurn(conv);
-    fixture.preparedBody(conv, service);
+    fixture.sendRequest(conv, service);
     fixture.addGmReplyAndToolResult(conv);
     conv.removeSubnode(player); // the history was rewritten under the anchor
     let n1 = null;
     try {
-        n1 = fixture.preparedBody(conv, service);
+        n1 = fixture.sendRequest(conv, service);
     } catch (e) {
         check(false, name + ": composing without the anchor message threw: " + e.message);
         return;
@@ -162,19 +162,112 @@ function testAlternation (service) {
     }
     const userAnchored = withView(fixture.newConversation(service), VIEW_A);
     fixture.addPlayerTurn(userAnchored);
-    const a = fixture.preparedBody(userAnchored, service);
+    const a = fixture.sendRequest(userAnchored, service);
     fixture.addGmReplyAndToolResult(userAnchored);
-    const b = fixture.preparedBody(userAnchored, service);
+    const b = fixture.sendRequest(userAnchored, service);
     check(rolesAlternate(a) && rolesAlternate(b), name + ": roles alternate with a user-role anchor, at the end and mid-history");
 
     const modelAnchored = withView(fixture.newConversation(service), VIEW_A);
     fixture.addPlayerTurn(modelAnchored);
     fixture.addMessage(modelAnchored, "assistant", "The door creaks.");
-    const c = fixture.preparedBody(modelAnchored, service);
+    const c = fixture.sendRequest(modelAnchored, service);
     fixture.addPlayerTurn(modelAnchored, "I wait.");
-    const d = fixture.preparedBody(modelAnchored, service);
+    const d = fixture.sendRequest(modelAnchored, service);
     check(rolesAlternate(c) && rolesAlternate(d), name + ": roles alternate with a model-role anchor, at the end and mid-history");
     check(startsWithThroughBlock(c, d, VIEW_A), name + ": a model-role anchor keeps the prefix too");
+}
+
+// --- the opening request: the block anchors after the system message ----------
+
+function testOpeningRequest (service) {
+    const name = service.svType();
+    const alternates = service.requiresAlternatingRoles();
+    const conv = withView(fixture.newConversation(service, false), VIEW_A);
+    const n = fixture.sendRequest(conv, service);
+    check(indexOfText(n, VIEW_A) !== -1 && (!alternates || rolesAlternate(n)),
+        name + ": opening request (system message only): the view is there" + (alternates ? " and roles alternate after prepare" : ""));
+    fixture.addMessage(conv, "assistant", "Welcome, Ann.");
+    fixture.addPlayerTurn(conv);
+    const n1 = fixture.sendRequest(conv, service);
+    check(startsWithThroughBlock(n, n1, VIEW_A) && (!alternates || rolesAlternate(n1)),
+        name + ": the next request keeps the prefix through the view" + (alternates ? ", roles still alternating" : ""));
+}
+
+// --- composing is side-effect-free; only an accepted send commits -------------
+
+function testComposeIsPure (service) {
+    const name = service.svType();
+    const control = withView(fixture.newConversation(service), VIEW_A);
+    const probed = withView(fixture.newConversation(service), VIEW_A);
+    const compose = (conv) => {
+        for (let i = 0; i < 3; i++) {
+            fixture.composedDicts(conv);
+            conv.jsonHistoryString();
+        }
+    };
+    [control, probed].forEach(conv => fixture.addPlayerTurn(conv));
+    compose(probed);
+    check(probed.anchoredEphemeralBlock() === null, name + ": composing (jsonHistory, jsonHistoryString) any number of times commits nothing");
+    const first = [control, probed].map(conv => JSON.stringify(fixture.sendRequest(conv, service)));
+    const committed = probed.anchoredEphemeralBlock();
+    [control, probed].forEach(conv => fixture.addGmReplyAndToolResult(conv));
+    compose(probed);
+    check(probed.anchoredEphemeralBlock() === committed && committed.isCarriedBy(probed.chatModel()), name + ": …nor changes the accepted block or its settled state");
+    const second = [control, probed].map(conv => JSON.stringify(fixture.sendRequest(conv, service)));
+    check(first[0] === first[1] && second[0] === second[1], name + ": …nor the bytes of the next real requests");
+}
+
+function testFailedSendDoesNotSettle () {
+    console.log("\nOnly a request the provider accepted settles the block");
+    const service = SvGlobals.get("SvAnthropicService").shared();
+    const conv = withView(fixture.newConversation(service), VIEW_A);
+    fixture.addPlayerTurn(conv);
+    fixture.sendRequest(conv, service, false); // sent, never answered
+    check(conv.anchoredEphemeralBlock() === null, "a failed send commits nothing");
+    fixture.addGmReplyAndToolResult(conv);
+    const next = fixture.preparedBody(conv, service);
+    check(indexOfText(next, VIEW_A) > indexOfText(next, "\"total\": 14") && !markedTexts(next).includes(VIEW_A),
+        "…so the next request places the view fresh, at the end, unmarked");
+}
+
+function testTwoSendsSettle () {
+    console.log("\nTwo accepted sends with the view unchanged");
+    const service = SvGlobals.get("SvAnthropicService").shared();
+    const conv = withView(fixture.newConversation(service), VIEW_A);
+    fixture.addPlayerTurn(conv);
+    const first = fixture.sendRequest(conv, service);
+    const second = fixture.sendRequest(conv, service);
+    check(startsWithThroughBlock(first, second, VIEW_A), "the second starts with the first through the block");
+    check(!markedTexts(first).includes(VIEW_A) && markedTexts(second).includes(VIEW_A), "the block is fresh on the first, settled (and marked) on the second");
+}
+
+function testModelChangeResets () {
+    console.log("\nA change of model (a failover) drops the anchor");
+    const service = SvGlobals.get("SvAnthropicService").shared();
+    const conv = withView(fixture.newConversation(service), VIEW_A);
+    const models = service.models().subnodes();
+    conv.setChatModel(models[0]);
+    fixture.addPlayerTurn(conv);
+    fixture.sendRequest(conv, service); // accepted by the first model, then it fails mid-answer
+    fixture.addGmReplyAndToolResult(conv);
+    check(markedTexts(fixture.preparedBody(conv, service)).length === 1, "(same model: the block stays in place)");
+    conv.setChatModel(models[1]); // asyncTryFailoverModel → conversation.setChatModel → asyncMakeRequest → newRequest
+    const failover = fixture.preparedBody(conv, service);
+    check(indexOfText(failover, VIEW_A) > indexOfText(failover, "\"total\": 14") && !markedTexts(failover).includes(VIEW_A),
+        "the other model's request places the view fresh, at the end, unmarked");
+    fixture.sendRequest(conv, service);
+    check(conv.anchoredEphemeralBlock().isCarriedBy(models[1]), "…and once that model accepts it, the block is that model's");
+}
+
+function testNoToolDefinitions (service) {
+    const name = service.svType();
+    const conv = withView(fixture.newConversation(service), VIEW_A);
+    conv.assistantToolKit = () => null;
+    fixture.addPlayerTurn(conv);
+    const n = fixture.sendRequest(conv, service);
+    fixture.addPlayerTurn(conv, "I wait.");
+    const n1 = fixture.sendRequest(conv, service);
+    check(countOf(n1, "VIEW-A") === 1 && startsWithThroughBlock(n, n1, VIEW_A), name + ": a conversation without tools still places the anchored block, and keeps it in place");
 }
 
 // --- 6. no standing view: byte-identical to before the change ------------------
@@ -211,16 +304,16 @@ function testAnthropicMarks (baseline) {
     const service = SvGlobals.get("SvAnthropicService").shared();
     const conv = withView(fixture.newConversation(service), VIEW_A);
     fixture.addPlayerTurn(conv);
-    const fresh = fixture.preparedBody(conv, service);
+    const fresh = fixture.sendRequest(conv, service);
     const before = markedTexts(JSON.parse(baseline.SvAnthropicService.n));
     check(JSON.stringify(markedTexts(fresh)) === JSON.stringify(before), "fresh block: marks exactly as before this change (" + before.length + " message mark)");
 
-    const settled = fixture.preparedBody(conv, service); // the same request again: the block survived one unchanged
+    const settled = fixture.sendRequest(conv, service); // the same request again: a provider accepted the block unchanged
     const settledTexts = markedTexts(settled);
     check(settledTexts.length === 1 && settledTexts[0] === VIEW_A, "settled block, last before the tail: the mark moves onto the block");
 
     fixture.addGmReplyAndToolResult(conv);
-    const earlier = fixture.preparedBody(conv, service);
+    const earlier = fixture.sendRequest(conv, service);
     const earlierTexts = markedTexts(earlier);
     check(earlierTexts.length === 1 && earlierTexts[0].includes("\"total\": 14"), "block earlier in history: the mark stays on the last stored message");
 
@@ -262,7 +355,7 @@ function testServiceHelpers () {
     request.setBodyJson({ messages: [Object.assign({ localMessageId: "m1", stablePrefixLength: 3 }, stored), settledBlock, tail] });
     request.stripLocalMessageFields();
     const wire = JSON.stringify(request.bodyJson());
-    check(!/isEphemeral|localMessageId|isAnchoredEphemeral|isSettledAnchor|stablePrefixLength/.test(wire), "stripLocalMessageFields removes every local field, the new ones included");
+    check(!/isEphemeral|localMessageId|isAnchoredEphemeral|isSettledAnchor|anchorMessageId|stablePrefixLength/.test(wire), "stripLocalMessageFields removes every local field, the new ones included");
 }
 
 function testFallbackConversation () {
@@ -286,9 +379,15 @@ function testFallbackConversation () {
         testViewChanged(service);
         testAnchorGone(service);
         testAlternation(service);
+        testOpeningRequest(service);
         testNoViewUnchanged(service, baseline);
+        testComposeIsPure(service);
+        testNoToolDefinitions(service);
     });
     testAnthropicMarks(baseline);
+    testFailedSendDoesNotSettle();
+    testTwoSendsSettle();
+    testModelChangeResets();
     testServiceHelpers();
     testFallbackConversation();
     console.log("\n" + passed + " passed, " + failed + " failed");

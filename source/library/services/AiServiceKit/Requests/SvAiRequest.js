@@ -382,6 +382,31 @@
         }
 
         /**
+     * @member {SvAnchoredEphemeralBlock} anchoredEphemeralBlock - The
+     * conversation's anchored block as this request's body carries it
+     * (SvAnchoredEphemeralBlock.inMessageDicts, read before the local fields
+     * are stripped), or null. Its delegate commits it to the conversation
+     * once a provider accepts the request (onRequestAccepted).
+     */
+        {
+            const slot = this.newSlot("anchoredEphemeralBlock", null);
+            slot.setSlotType("SvAnchoredEphemeralBlock");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+        }
+
+        /**
+     * @member {Boolean} wasAccepted - The provider answered this send: the
+     * first visible content arrived, or it completed with none. Reset per
+     * send (not per continuation); onRequestAccepted goes out once.
+     */
+        {
+            const slot = this.newSlot("wasAccepted", false);
+            slot.setSlotType("Boolean");
+            slot.setShouldStoreSlot(false);
+        }
+
+        /**
      * @member {Error} error - The error object.
      */
         {
@@ -764,7 +789,7 @@
      * @returns {Array<String>}
      */
     localMessageFieldNames () {
-        return ["isEphemeral", "stablePrefixLength", "localMessageId", "isAnchoredEphemeral", "isSettledAnchor"];
+        return ["isEphemeral", "stablePrefixLength", "localMessageId", "isAnchoredEphemeral", "isSettledAnchor", "anchorMessageId"];
     }
 
     /**
@@ -868,6 +893,7 @@
         if (!this.isContinuation()) {
             this.setFullContent("");
             this.setPendingControlToken("");
+            this.setWasAccepted(false);
         }
 
         if (!this.isContinuation()) {
@@ -915,6 +941,7 @@
         }
 
         this.setRequestEndedAtMs(Date.now()); // before onStreamEnd — that is where the info line is built
+        this.noteAccepted(); // a response with no visible content was still answered
         this.finalizeStreamContent();
         this.sendDelegateMessage("onStreamEnd");
         this.sendDelegateMessage("onRequestComplete");
@@ -1524,9 +1551,27 @@
         const split = this.splitControlTokenHoldback(incoming);
         this.setPendingControlToken(split.pending);
         if (split.visible) {
+            this.noteAccepted();
             this.setFullContent(String(this.fullContent() || "") + split.visible);
             this.sendDelegateMessage("onStreamData", [this, split.visible]);
         }
+    }
+
+    /**
+     * @description Tells the delegate, once per send, that the provider
+     * accepted this body: its answer began (or completed empty). The
+     * earliest point that means the provider read the whole request — so a
+     * prefix cache holds it — without trusting an HTTP status a proxy may
+     * send before the provider has seen the body.
+     * @returns {SvAiRequest}
+     * @category XHR
+     */
+    noteAccepted () {
+        if (!this.wasAccepted()) {
+            this.setWasAccepted(true);
+            this.sendDelegateMessage("onRequestAccepted");
+        }
+        return this;
     }
 
     withoutModelControlTokens (text) {
