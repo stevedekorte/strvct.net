@@ -95,7 +95,7 @@
                 grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--grid-cell-width)), 1fr));
                 grid-auto-rows: min-content;
                 align-content: start;
-                gap: var(--sv-grid-gap, 1px);
+                gap: var(--sv-grid-gap);
             }
             .SvGridTiles > * {
                 width: auto !important;
