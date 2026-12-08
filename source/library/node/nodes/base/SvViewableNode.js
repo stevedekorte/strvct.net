@@ -326,6 +326,19 @@
     }
 
     /**
+     * @description Optional divider hint: whether the breadcrumb bar draws
+     * the line under itself while this node is on the selected path. A node
+     * whose own content begins with a ruled row (anchored tabs, say) answers
+     * false, so two lines do not sit one above the other. Must be a method
+     * override returning a value, not a stored slot.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    nodeWantsBreadCrumbsDivider () {
+        return true;
+    }
+
+    /**
      * @description Optional header-items hint: nodes the breadcrumb bar
      * shows, in a row at its right end, while this node is on the selected
      * path. The bar collects them from every node on the path, the root's
