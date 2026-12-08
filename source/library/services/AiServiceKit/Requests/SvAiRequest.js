@@ -1575,14 +1575,20 @@
 
     /**
    * @category Stopping
-   * @description Returns the stop error
+   * @description Returns the stop error, named after the stop reason:
+   * isOutageError() matches the name against retriableStopReasons(). Unnamed
+   * (plain "Error"), a provider's retriable stop reasons never matched, so
+   * Gemini's MALFORMED_RESPONSE and OTHER, which arrive on an HTTP 200 and
+   * fail only here, were never retried.
    * @returns {Error}
    */
     stopError () {
-        if (this.hasStopError()) {
-            return new Error(this.stopReasonDescription());
+        if (!this.hasStopError()) {
+            return null;
         }
-        return null;
+        const e = new Error(this.stopReasonDescription());
+        e.name = this.stopReason() || e.name;
+        return e;
     }
 
     /**

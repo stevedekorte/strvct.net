@@ -252,18 +252,9 @@
                 this.onNewContent(text);
             }
 
-            if (candidate.finishReason) {
-                if (candidate.finishReason !== "STOP") {
-                    // Instrument the boundary: capture WHY the finish was abnormal.
-                    // safetyRatings (per-candidate) and promptFeedback (top-level,
-                    // set when the *prompt* is blocked) are what distinguish a
-                    // content/safety block from a genuinely malformed model output.
-                    // Logged verbatim rather than reasoned about.
-                    console.warn(this.svType() + " abnormal finishReason:", candidate.finishReason,
-                        "\n  candidate.safetyRatings:", JSON.stringify(candidate.safetyRatings || null),
-                        "\n  json.promptFeedback:", JSON.stringify(json.promptFeedback || null));
-                    this.setStopReason(candidate.finishReason); // was candidates.finishReason (array) → undefined
-                }
+            if (candidate.finishReason && candidate.finishReason !== "STOP") {
+                this.noteAbnormalFinish(candidate, json);
+                this.setStopReason(candidate.finishReason); // was candidates.finishReason (array) → undefined
             }
         }
 
@@ -271,6 +262,35 @@
             this.noteUsageJson(json);
             this.setUsageOutputTokenCount(json.usageMetadata.totalTokenCount);
         }
+    }
+
+    /**
+   * @description Logs why a finish was abnormal, verbatim at the boundary.
+   * safetyRatings (per candidate) and promptFeedback (top level, set when the
+   * prompt itself is blocked) tell a content block from a malformed output;
+   * finishMessage and the candidate's parts say what the model tried to send
+   * (for MALFORMED_FUNCTION_CALL, the call Gemini could not parse). The parts
+   * are cut to abnormalFinishContentLimit() characters.
+   * @param {Object} candidate - the chunk's first candidate
+   * @param {Object} json - the whole chunk
+   * @category Data Processing
+   */
+    noteAbnormalFinish (candidate, json) {
+        const parts = JSON.stringify((candidate.content && candidate.content.parts) || null);
+        console.warn(this.svType() + " abnormal finishReason:", candidate.finishReason,
+            "\n  candidate.finishMessage:", JSON.stringify(candidate.finishMessage || null),
+            "\n  candidate.content.parts:", parts.slice(0, this.abnormalFinishContentLimit()),
+            "\n  candidate.safetyRatings:", JSON.stringify(candidate.safetyRatings || null),
+            "\n  json.promptFeedback:", JSON.stringify(json.promptFeedback || null));
+    }
+
+    /**
+   * @description The most characters of an abnormal finish's parts to log.
+   * @returns {Number}
+   * @category Data Processing
+   */
+    abnormalFinishContentLimit () {
+        return 4000;
     }
 
     /**
@@ -311,15 +331,26 @@
    * override Gemini inherited the base class's empty set and retried nothing —
    * a transient parse failure ended the turn outright.
    *
+   * MALFORMED_FUNCTION_CALL is retried too. Our Gemini requests declare no
+   * native function tools (tool calls are written in the reply's text), so
+   * there is no schema of ours for the call to break: the model slipped into
+   * its built-in call format: a chance slip, not a fault in what we sent,
+   * so a second sample can succeed. Gemini 4 Hydrogen did it on 3 of 43 GM
+   * turns in one session
+   * (2026-12-08), each ending the turn with "The reply could not be
+   * finished".
+   *
    * Deliberately excluded: SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT,
    * SPII, IMAGE_SAFETY (content decisions — an identical retry gets an
-   * identical refusal), MAX_TOKENS (handled by continuation), and
-   * MALFORMED_FUNCTION_CALL (our tool schema's problem, not the service's).
+   * identical refusal) and MAX_TOKENS (handled by continuation).
+   *
+   * Matched against the stop error's name, which SvAiRequest.stopError()
+   * sets to the stop reason.
    * @returns {Set}
    * @category Error Handling
    */
     retriableStopReasons () {
-        return new Set(["MALFORMED_RESPONSE", "OTHER"]);
+        return new Set(["MALFORMED_RESPONSE", "MALFORMED_FUNCTION_CALL", "OTHER"]);
     }
 
     /**
