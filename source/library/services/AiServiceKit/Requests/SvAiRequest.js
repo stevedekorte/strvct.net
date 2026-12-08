@@ -65,6 +65,18 @@
         }
 
         /**
+     * @member {String} outputEffort - the effort level this request asks
+     * for, when its conversation chooses one (SvAiConversation.outputEffort);
+     * null leaves it to the chat model's own level.
+     * @category Configuration
+     */
+        {
+            const slot = this.newSlot("outputEffort", null);
+            slot.setSlotType("String");
+            slot.setAllowsNullValue(true);
+        }
+
+        /**
      * @member {Boolean} needsProxy - Whether the request needs a proxy.
      */
         {

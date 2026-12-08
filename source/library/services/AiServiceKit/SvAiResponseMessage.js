@@ -332,6 +332,8 @@
     newRequest () {
         const request = this.requestClass().clone(); // SvAiRequest class
         request.setChatModel(this.chatModel());
+        const chosenEffort = this.conversation() && this.conversation().outputEffort ? this.conversation().outputEffort() : null;
+        request.setOutputEffort(chosenEffort); // null: the model's own level
         // Request preparation begins: the conversation may reconcile derived
         // request state (e.g. an app's engine-owned standing-view pins) ONCE
         // here, so that jsonHistory() below renders prepared state without

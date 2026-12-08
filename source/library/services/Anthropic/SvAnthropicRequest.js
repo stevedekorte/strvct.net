@@ -122,9 +122,9 @@
         const body = this.bodyJson();
         body.stream = true;
         body.max_tokens = this.chatModel().outputTokenLimit(); // current max output tokens allowed by Groq
-        // Effort (adaptive-thinking models): the model entry chooses the
-        // level; omitted = the API default (high).
-        const effort = this.chatModel().outputEffort ? this.chatModel().outputEffort() : null;
+        // Effort (adaptive-thinking models): the conversation's choice when it
+        // makes one, else the model entry's level; omitted = the API default.
+        const effort = this.outputEffort() || (this.chatModel().outputEffort ? this.chatModel().outputEffort() : null);
         if (effort) {
             body.output_config = { effort: effort };
         }
