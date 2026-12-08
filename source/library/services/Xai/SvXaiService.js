@@ -36,14 +36,21 @@
    * @category Configuration
    */
     modelsJson () {
-        // Text/chat models from https://docs.x.ai/developers/models (2026-08-12).
+        // Text/chat models from https://docs.x.ai/developers/models (2026-08-12; grok-4.7 added 2026-12-08).
         // grok-4-latest / grok-4-0709 / grok-3 / grok-4-fast* retired 2026-05-15.
         // Imagine and Voice are not chat models and stay off this list.
         return [
             {
+                "name": "grok-4.7",
+                "title": "Grok 4.7",
+                "subtitle": "Flagship — chat, code, and agents",
+                "inputTokenLimit": 500000,
+                "outputTokenLimit": 256000 // xAI publishes no output limit for it; its predecessor's
+            },
+            {
                 "name": "grok-4.6",
                 "title": "Grok 4.6",
-                "subtitle": "Flagship — chat, code, and agents",
+                "subtitle": "Previous flagship",
                 "inputTokenLimit": 500000,
                 "outputTokenLimit": 256000
             },
