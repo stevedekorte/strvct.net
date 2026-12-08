@@ -78,6 +78,14 @@ function checkNotRetried (className, reason) {
     check(!request.isRecoverableError(), className + " " + reason + ": not retried");
 }
 
+function checkNotRetriedAfterStreamedText (className, reason) {
+    const request = SvGlobals.get(className).clone();
+    request.onNewContent("The door creaks open. <tool-call>");
+    request.setStopReason(reason);
+    request.setError(request.stopError());
+    check(!request.isRecoverableError(), className + " " + reason + " after streamed text: not retried (its tool calls and narration would repeat)");
+}
+
 function checkAbnormalFinishLogged () {
     const request = SvGlobals.get("SvGeminiRequest").clone();
     const call = "call:default_api.lens{jsonId:" + "x".repeat(6000) + "}";
@@ -109,6 +117,10 @@ async function main () {
 
     console.log("OpenAI: no retriable stop reasons, so none retried");
     ["length", "content_filter"].forEach(reason => checkNotRetried("SvOpenAiRequest", reason));
+
+    console.log("A stop after visible text is not retried");
+    SvGlobals.get("SvGeminiRequest").clone().retriableStopReasons().forEach(reason => checkNotRetriedAfterStreamedText("SvGeminiRequest", reason));
+    checkNotRetriedAfterStreamedText("SvAnthropicRequest", "overloaded_error");
 
     console.log("An abnormal Gemini finish logs what the model tried to send");
     checkAbnormalFinishLogged();
