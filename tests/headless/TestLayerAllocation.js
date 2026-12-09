@@ -168,6 +168,18 @@ function testFillsWhenShown () {
     check(hidden(allocate(3000, [doc(), row({ anchoredWantsRootWidth: true })])) === "hs", "a level that wants the whole root width still hides a document before it");
 }
 
+function testEndsTheRow () {
+    console.log("\nWhich column ends the row (it draws no right border)");
+    const ends = (answers) => answers.map((a) => (a.endsTheRow ? "e" : "-")).join("");
+    check(ends(allocate(1700, [column(), column()])) === "--", "two target columns with room: neither ends the row (the page shows past the last)");
+    check(ends(allocate(539, [column(), column()])) === "-e", "a last column that takes the slack ends the row");
+    check(ends(allocate(1700, [column(), column({ fills: true })])) === "-e", "a last column that fills ends the row");
+    check(ends(allocate(200, [column()])) === "e", "a lone column given all the room ends the row");
+    check(ends(allocate(300, [column({ fills: true }), column()])) === "-e", "a fill column with a column after it does not");
+    check(ends(allocate(1400, [column({ targetWidth: 300, fillsWhenShown: true }), column()])) === "--", "nor does a document that fills before the end");
+    check(ends(allocate(1700, [column(), column(), row()])) === "---", "a level laid out downward follows the columns before it, and ends nothing itself");
+}
+
 function testNoRootWidthYet () {
     console.log("\nA root with no width yet");
     check(hidden(allocate(1200, [column(), column()], 0)) === "ss", "columns are fitted in the window's width");
@@ -197,6 +209,7 @@ function testPurity () {
     testCompanions();
     testAnchored();
     testFillsWhenShown();
+    testEndsTheRow();
     testNoRootWidthYet();
     testPurity();
     console.log("\n=============================");
