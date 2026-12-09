@@ -116,10 +116,15 @@
                                bleed or a blurry screen, not emphasis.
          --sv-speaking-bg      a wash behind the text. Keeps glyph edges crisp, so
                                it is the light-ground answer.
-       Both are paint-only: this restyles on every sentence advance and must not
+         --sv-speaking-stroke  a -webkit-text-stroke that thickens the letterform.
+                               The way to make the sentence read heavier: it is
+                               drawn with the glyph outline, so it stays crisp at
+                               1x, where a sub-pixel text-shadow breaks into specks.
+       All are paint-only: this restyles on every sentence advance and must not
        trigger layout. */
     --sv-speaking-shadow: none;
     --sv-speaking-bg: transparent;
+    --sv-speaking-stroke: 0 transparent;
     --sv-scroll-link-color: #b0b0b0;
 
     /* FACES — typographic roles (Plans/Theme Environment, Stage 2). Stylesheets
