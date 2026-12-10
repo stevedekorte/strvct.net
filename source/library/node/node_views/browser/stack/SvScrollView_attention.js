@@ -295,7 +295,7 @@
      * @category Attention
      */
     labelForNode (node) {
-        if (node && node.isPlacedElement) {
+        if (node.isPlacedElement) { // an entry revealPlacedElement made, not a node
             return node.label;
         }
         const label = this.seeksAttention(node) ? node.nodeUnseenLabel() : null;
@@ -364,19 +364,34 @@
     }
 
     /**
+     * @description Where an unseen entry is, in content coordinates: a node's
+     * tile, or an element placed inside one; null if its tile is gone.
+     * @param {SvNode|Object} entry - a node, or { element, label, isPlacedElement }
+     * @param {Object} geometry
+     * @returns {Object|null} { top, height }
+     * @category Attention
+     */
+    unseenEntryBox (entry, geometry) {
+        if (entry.isPlacedElement) {
+            return this.placedElementBox(entry.element, geometry);
+        }
+        const tile = this.tileForNode(entry);
+        return tile ? { top: tile.element().offsetTop, height: tile.element().offsetHeight } : null;
+    }
+
+    /**
      * @description A tap on the line: one glide to the first unseen tile. A
      * deliberate move by the reader, so they stay a reader.
      * @returns {SvScrollView}
      * @category Attention
      */
     revealFirstUnseen () {
-        const node = this.unseenNodes()[0];
-        const tile = node && !node.isPlacedElement ? this.tileForNode(node) : null;
-        if (!tile && !(node && node.isPlacedElement)) {
+        const entry = this.unseenNodes()[0];
+        const g = entry ? this.scrollGeometry() : null;
+        const box = entry ? this.unseenEntryBox(entry, g) : null;
+        if (!box) {
             return this;
         }
-        const g = this.scrollGeometry();
-        const box = tile ? { top: tile.element().offsetTop, height: tile.element().offsetHeight } : this.placedElementBox(node.element, g);
         const target = Math.min(box.top - this.followMarginPx(),
             box.top + box.height - (g.clientHeight - this.stripClearancePx()));
         this.setIsFollowing(false);

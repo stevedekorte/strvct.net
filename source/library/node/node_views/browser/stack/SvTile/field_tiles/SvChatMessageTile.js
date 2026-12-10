@@ -430,7 +430,7 @@
     syncInlineFigures () {
         const node = this.node();
         const root = this.valueView() ? this.valueView().element() : null;
-        if (!root || !node || !node.conformsToProtocol || !node.conformsToProtocol(SvInlineFigureSourceProtocol)) {
+        if (!root || !node || !node.conformsToProtocol(SvInlineFigureSourceProtocol)) {
             return this;
         }
         const figures = node.inlineFigures();
@@ -493,7 +493,7 @@
                     this.inlineFigureSrcs().set(f.key, src);
                     img.src = src;
                 }
-            }).catch((e) => console.warn("inline figure: no image", e && e.message));
+            }).catch((e) => console.warn("inline figure: no image", e));
         }
         return fig;
     }
