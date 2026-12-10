@@ -326,6 +326,18 @@
             const slot = this.newSlot("landedAt", 0);
             slot.setSlotType("Number");
         }
+
+        /**
+         * @member {SvNode} pendingAnchorNode - A sent message that was not shown
+         * yet when it asked to be anchored (it waits behind a reply still being
+         * narrated): anchored when its tile appears (SvScrollView_attention).
+         * @category State
+         */
+        {
+            const slot = this.newSlot("pendingAnchorNode", null);
+            slot.setSlotType("SvNode");
+            slot.setAllowsNullValue(true);
+        }
     }
 
     /**
@@ -1328,6 +1340,7 @@
         this.setHasScrolledUpSinceFollowing(false);
         this.setNoticedNodes(new Set());
         this.setUnseenNodes([]);
+        this.setPendingAnchorNode(null);
         this.setLandedAt(performance.now());
         this.setScrollIntent("bottom");
         this.applyScrollIntent();
@@ -1425,6 +1438,7 @@
         const node = aSubview.node ? aSubview.node() : null;
         this.setAnchorNode(node);
         this.setIsAnchored(true);
+        this.setPendingAnchorNode(null);
         // read once, then write: the runway first, so the target is reachable
         const geometry = this.scrollGeometry();
         const offsetTop = aSubview.element().offsetTop;

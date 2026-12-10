@@ -84,6 +84,13 @@
      * @category Attention
      */
     actOnArrivals (arrivals, geometry) {
+        const pending = this.pendingAnchorNode();
+        const sent = pending ? arrivals.find((a) => a.node === pending) : null;
+        if (sent) {
+            // the reader's own message, shown at last: it is their send
+            this.anchorOnSubview(sent.tile);
+            return this;
+        }
         arrivals.forEach((a) => this.actOnArrival(a, geometry));
         return this;
     }

@@ -169,6 +169,10 @@
             //    "subviews:", this.subviews().length, "subnodeMap entries:", this._subnodeToSubview ? Object.keys(this._subnodeToSubview).length : 0);
             if (subview) {
                 scrollView.anchorOnSubview(subview);
+            } else if (scrollView.setPendingAnchorNode) {
+                // Not shown yet: a message sent while an earlier reply is still
+                // being narrated waits behind it. It is anchored when it appears.
+                scrollView.setPendingAnchorNode(targetNode);
             }
         }, 0);
 
