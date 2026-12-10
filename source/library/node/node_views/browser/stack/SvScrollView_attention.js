@@ -54,7 +54,7 @@
      * @category Attention
      */
     seeksAttention (node) {
-        return !!(node && node.conformsToProtocol && node.conformsToProtocol(SvReaderAttentionProtocol));
+        return !!node && node.conformsToProtocol(SvReaderAttentionProtocol); // a tile's node: always an SvNode
     }
 
     /**

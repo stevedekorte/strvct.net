@@ -155,7 +155,9 @@ function geo (scrollTop, extra = {}) {
         check(v.unseenLabel() === "Roll requested · New message from Ana", "each label once, in order of appearance");
         check(view().unseenLabel() === null, "nothing unseen: no line");
         check(v.labelForNode(quiet) === null, "a node without a label is never a line");
-        check(v.labelForNode({ nodeUnseenLabel: () => "Duck" }) === null, "a node that does not conform to the protocol is not asked");
+        const duck = SvGlobals.get("SvNode").clone();
+        duck.nodeUnseenLabel = () => "Duck";
+        check(v.labelForNode(duck) === null, "a node that does not conform to the protocol is not asked");
         const msg = SvGlobals.get("SvConversationMessage");
         check(msg && msg.prototype.conformsToProtocol(SvGlobals.get("SvReaderAttentionProtocol")), "a conversation message conforms (asks nothing, no line, by default)");
         const c = view();

@@ -279,8 +279,8 @@
     onTapComplete (aGesture) {
         const sv = this.scrollView();
         if (sv) {
-            const event = aGesture && aGesture.beginEvent ? aGesture.beginEvent() : null;
-            const onUnseen = event && event.target && this.unseenRowView().element().contains(event.target);
+            const event = aGesture.beginEvent(); // the tap's down event (a gesture recognizer's slot)
+            const onUnseen = !!event && this.unseenRowView().element().contains(event.target);
             if (onUnseen) {
                 sv.revealFirstUnseen();
             } else {
