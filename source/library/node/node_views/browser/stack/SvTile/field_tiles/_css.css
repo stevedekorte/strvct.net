@@ -119,6 +119,20 @@ SvFieldValueView br {
     display: none !important;
 }
 
+/* A picture placed inside a reply (SvChatMessageTile inline figures): its full
+   16:9 box at once, the width of the text. */
+figure.SvInlineFigure {
+    display: block;
+    margin: 0.8em 0 1em 0;
+}
+figure.SvInlineFigure img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 6px;
+}
+
 /* --- Action rows (SvActionFieldTile, nodeActionStyle "row") ---
    The action's title and subtitle on the left, a compact outlined button
    with its own short label on the right; the button fills on hover. Every

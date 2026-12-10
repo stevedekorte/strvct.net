@@ -38,6 +38,11 @@
             slot.setSlotType("IntersectionObserver");
             slot.setAllowsNullValue(true);
         }
+        {
+            const slot = this.newSlot("inlineFigureSrcs", null); // Map: figure key -> image src, so a re-render does not fetch again
+            slot.setSlotType("Map");
+            slot.setAllowsNullValue(true);
+        }
     }
 
     /**
@@ -392,7 +397,9 @@
             this.setAttribute("data-complete", node.isComplete() ? "true" : "false");
         }
         super.syncFromNode(); // This now includes syncDotsFromNode
+        this.syncInlineFigures(); // before disclosure, so a figure is hidden until the voice reaches it
         this.syncDisclosure(); // after the value merged in this sync's content
+        this.followInlineFigures();
         if (node && node.isComplete && !node.valueIsComplete) {
             if (node.isComplete()) {
                 this.hideValueDots();
@@ -403,6 +410,108 @@
         this.rememberVisibleProgress();
         this.animateSupersededProgressTags();
         this.scheduleProgressCompactWatch();
+        return this;
+    }
+
+    // --- Inline figures (a picture placed inside the reply) ---
+
+    /**
+     * @description Draws the node's inline figures (duck-typed inlineFigures():
+     * [{ key, afterSentence, alt, asyncSrc }]) inside the value, each after the
+     * speakable element with that index (-1: before the first). Runs before
+     * syncDisclosure, so a figure after a sentence not yet spoken is hidden
+     * with what follows it, and shows when the voice moves past that sentence.
+     * Idempotent: a figure already in place is left alone.
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    syncInlineFigures () {
+        const node = this.node();
+        const root = this.valueView() ? this.valueView().element() : null;
+        if (!root || !node || typeof node.inlineFigures !== "function") {
+            return this;
+        }
+        const figures = node.inlineFigures();
+        if (figures.length) {
+            const sentences = this.speakableElements();
+            figures.forEach((f) => this.placeInlineFigure(root, sentences, f));
+        }
+        return this;
+    }
+
+    /**
+     * @description Places one figure (creating it if needed) after its sentence.
+     * @param {Element} root - the value element
+     * @param {Array} sentences - speakableElements()
+     * @param {Object} f - { key, afterSentence, alt, asyncSrc }
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    placeInlineFigure (root, sentences, f) {
+        const fig = root.querySelector("figure[data-inline-figure=\"" + f.key + "\"]") || this.newInlineFigure(f);
+        const anchor = sentences[Math.max(0, f.afterSentence)] || null;
+        if (anchor && f.afterSentence >= 0) {
+            if (anchor.nextSibling !== fig) {
+                anchor.after(fig);
+            }
+        } else if (anchor) {
+            if (anchor.previousSibling !== fig) {
+                anchor.before(fig);
+            }
+        } else if (fig.parentNode !== root) {
+            root.appendChild(fig);
+        }
+        return this;
+    }
+
+    /**
+     * @description A figure element for f: a full-width 16:9 picture, its source
+     * filled in when it resolves (and remembered for later re-renders).
+     * @param {Object} f
+     * @returns {Element}
+     * @category Inline Figures
+     */
+    newInlineFigure (f) {
+        const fig = document.createElement("figure");
+        fig.className = "SvInlineFigure";
+        fig.setAttribute("data-inline-figure", f.key);
+        const img = document.createElement("img");
+        img.alt = f.alt || "";
+        fig.appendChild(img);
+        if (!this.inlineFigureSrcs()) {
+            this.setInlineFigureSrcs(new Map());
+        }
+        const known = this.inlineFigureSrcs().get(f.key);
+        if (known) {
+            img.src = known;
+        } else if (typeof f.asyncSrc === "function") {
+            f.asyncSrc().then((src) => {
+                if (src) {
+                    this.inlineFigureSrcs().set(f.key, src);
+                    img.src = src;
+                }
+            }).catch((e) => console.warn("inline figure: no image", e && e.message));
+        }
+        return fig;
+    }
+
+    /**
+     * @description The first time a figure is shown (not hidden by disclosure),
+     * the enclosing scroll view follows it like revealed text, or, when the
+     * reader is reading elsewhere, notes it as unseen ("Picture").
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    followInlineFigures () {
+        const root = this.valueView() ? this.valueView().element() : null;
+        const scrollView = this.enclosingScrollView();
+        if (!root || !scrollView) {
+            return this;
+        }
+        root.querySelectorAll("figure[data-inline-figure]:not([data-pd-hidden]):not([data-shown])").forEach((fig) => {
+            fig.setAttribute("data-shown", "");
+            scrollView.revealPlacedElement(fig, "Picture");
+        });
         return this;
     }
 

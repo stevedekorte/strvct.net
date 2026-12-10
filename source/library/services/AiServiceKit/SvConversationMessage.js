@@ -1001,6 +1001,18 @@
     }
 
     /**
+   * @description Pictures placed inside this message (see
+   * SvChatMessageTile.syncInlineFigures), from the conversation's duck-typed
+   * inlineFiguresForMessage(); none by default.
+   * @returns {Array} [{ key, afterSentence, alt, asyncSrc }]
+   * @category Inline Figures
+   */
+    inlineFigures () {
+        const conv = this.conversation ? this.conversation() : null;
+        return conv && typeof conv.inlineFiguresForMessage === "function" ? conv.inlineFiguresForMessage(this) : [];
+    }
+
+    /**
    * Set the speaker name.
 
    * @param {String} s - The speaker name to set.

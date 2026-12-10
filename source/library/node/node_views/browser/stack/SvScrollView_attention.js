@@ -234,12 +234,47 @@
     // --- unseen lines ---
 
     /**
+     * @description Something placed inside a tile (a picture in a reply) has
+     * just been shown: followed like revealed text while the reader follows
+     * the narration; otherwise, if it is off screen, noted as unseen with its
+     * line.
+     * @param {Element} element
+     * @param {String} label - e.g. "Picture"
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    revealPlacedElement (element, label) {
+        if (this.isFollowing() && this.followsNarration()) {
+            this.keepElementInView(element);
+        } else {
+            this.addUnseenNode({ element, label, isPlacedElement: true });
+        }
+        return this;
+    }
+
+    /**
+     * @description A placed element's top and height in content coordinates.
+     * @param {Element} element
+     * @param {Object} geometry
+     * @returns {Object} { top, height }
+     * @category Attention
+     */
+    placedElementBox (element, geometry) {
+        const r = element.getBoundingClientRect();
+        const v = this.element().getBoundingClientRect();
+        return { top: r.top - v.top + geometry.scrollTop, height: r.height };
+    }
+
+    /**
      * @description The node's line, or null.
      * @param {SvNode} node
      * @returns {String|null}
      * @category Attention
      */
     labelForNode (node) {
+        if (node && node.isPlacedElement) {
+            return node.label;
+        }
         const label = this.seeksAttention(node) ? node.nodeUnseenLabel() : null;
         return label || null;
     }
@@ -271,6 +306,13 @@
             return this;
         }
         this.setUnseenNodes(unseen.filter((node) => {
+            if (node.isPlacedElement) {
+                if (!node.element.isConnected) {
+                    return false;
+                }
+                const box = this.placedElementBox(node.element, geometry);
+                return this.clearFractionFor(box.top, box.height, geometry) < 0.6;
+            }
             const tile = this.tileForNode(node);
             if (!tile) {
                 return false;
@@ -306,14 +348,14 @@
      */
     revealFirstUnseen () {
         const node = this.unseenNodes()[0];
-        const tile = node ? this.tileForNode(node) : null;
-        if (!tile) {
+        const tile = node && !node.isPlacedElement ? this.tileForNode(node) : null;
+        if (!tile && !(node && node.isPlacedElement)) {
             return this;
         }
         const g = this.scrollGeometry();
-        const e = tile.element();
-        const target = Math.min(e.offsetTop - this.followMarginPx(),
-            e.offsetTop + e.offsetHeight - (g.clientHeight - this.stripClearancePx()));
+        const box = tile ? { top: tile.element().offsetTop, height: tile.element().offsetHeight } : this.placedElementBox(node.element, g);
+        const target = Math.min(box.top - this.followMarginPx(),
+            box.top + box.height - (g.clientHeight - this.stripClearancePx()));
         this.setIsFollowing(false);
         this.glideTo(Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight)), this.linkGlideMs(), g.scrollTop);
         return this;
