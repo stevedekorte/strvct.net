@@ -68,8 +68,10 @@
             }
         });
         if (arrivals.length && this.scrollIntent() === "bottom") {
+            // the landing pin held the view at the end: the reading position is
+            // the end, wherever the last write left scrollTop
             this.setScrollIntent("preserve");
-            this.deriveViewportRef(geometry);
+            this.deriveViewportRef(Object.assign({}, geometry, { scrollTop: Math.max(0, geometry.naturalHeight - geometry.clientHeight) }));
         }
         return arrivals;
     }

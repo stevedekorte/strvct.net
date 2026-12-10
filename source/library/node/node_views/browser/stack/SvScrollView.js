@@ -834,12 +834,14 @@
             this.scheduleIntentRetry();
             return this;
         }
-        // Read phase continued: the anchor's and the reference tile's positions,
-        // and the tiles that appeared since the last pass. No writes before this.
+        // Read phase continued: the tiles that appeared since the last pass (the
+        // first one after landing ends the landing pin, so it is noticed before
+        // the intent is read), the anchor's and the reference tile's positions.
+        // No writes before this.
+        const arrivals = this.noticeArrivals(geometry);
         const isBottom = this.scrollIntent() === "bottom";
         const anchorTop = this.anchorTileTop();
         const refTarget = isBottom || this.isGliding() ? null : this.viewportRefTarget();
-        const arrivals = this.noticeArrivals(geometry);
         this.pruneUnseenForGeometry(geometry); // reads only the unseen tiles' positions
         // Write phase.
         const g = this.applyRunwayPadding(geometry, anchorTop, refTarget);
