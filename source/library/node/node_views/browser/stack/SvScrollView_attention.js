@@ -1,0 +1,258 @@
+"use strict";
+
+/**
+ * @module library.node.node_views.browser.stack
+ */
+
+/**
+ * @class SvScrollView_attention
+ * @extends SvScrollView
+ * @classdesc What the view does when a tile appears. The node says what it is,
+ * by duck-typed hints, never the view by its class:
+ *
+ * - nodeAsksForReaderAction(): it waits for this reader (a roll to make). While
+ *   the reader is following, one glide brings it fully on screen, clear of the
+ *   continue strip; otherwise it is left where it is and its line shows.
+ * - nodeUnseenLabel(): a short line ("Roll requested") shown in the continue
+ *   strip, in the link's own style, while the tile is off screen. It clears
+ *   once the tile has been on screen; a tap on it brings the tile into view.
+ *
+ * Tiles that appear while the view is landing on a conversation (within
+ * landingSettleMs() of resetForNewContent) are the conversation loading, and
+ * are only noted. A tile appearing after that also ends the landing pin
+ * ("bottom" intent), so new content is never followed just because the reader
+ * opened the conversation and has not scrolled.
+ */
+(class SvScrollView_attention extends SvScrollView {
+
+    /**
+     * @description How long after landing appearing tiles count as loading.
+     * @returns {Number} ms
+     * @category Attention
+     */
+    landingSettleMs () {
+        return 1500;
+    }
+
+    /**
+     * @description Whether the view is still landing on its content.
+     * @returns {Boolean}
+     * @category Attention
+     */
+    isLanding () {
+        return performance.now() - this.landedAt() < this.landingSettleMs();
+    }
+
+    /**
+     * @description Read phase: the tiles whose nodes appeared since the last
+     * pass, with their positions. Ends the landing pin when one arrives.
+     * @param {Object} geometry - scrollGeometry() snapshot.
+     * @returns {Array} [{ tile, node, top, height }]
+     * @category Attention
+     */
+    noticeArrivals (geometry) {
+        const contentView = this.contentView();
+        if (!contentView) {
+            return [];
+        }
+        const noticed = this.noticedNodes();
+        const landing = this.isLanding();
+        const arrivals = [];
+        contentView.subviews().forEach((tile) => {
+            const node = tile.node ? tile.node() : null;
+            if (node && !noticed.has(node) && tile.element().isConnected) {
+                noticed.add(node);
+                if (!landing) {
+                    arrivals.push({ tile, node, top: tile.element().offsetTop, height: tile.element().offsetHeight });
+                }
+            }
+        });
+        if (arrivals.length && this.scrollIntent() === "bottom") {
+            this.setScrollIntent("preserve");
+            this.deriveViewportRef(geometry);
+        }
+        return arrivals;
+    }
+
+    /**
+     * @description Write phase: acts on each arrival.
+     * @param {Array} arrivals - noticeArrivals().
+     * @param {Object} geometry - the geometry after this pass's writes.
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    actOnArrivals (arrivals, geometry) {
+        arrivals.forEach((a) => this.actOnArrival(a, geometry));
+        return this;
+    }
+
+    /**
+     * @description One arrival: brought into view if it asks for the reader and
+     * the reader is following; else noted as unseen if it has a line and is
+     * not on screen.
+     * @param {Object} a - { tile, node, top, height }
+     * @param {Object} geometry
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    actOnArrival (a, geometry) {
+        const asks = typeof a.node.nodeAsksForReaderAction === "function" && a.node.nodeAsksForReaderAction();
+        if (asks && this.isFollowing() && this.bringsArrivalsIntoView()) {
+            this.bringIntoView(a, geometry);
+        } else if (this.labelForNode(a.node) && this.clearFractionFor(a.top, a.height, geometry) < 0.99) {
+            this.addUnseenNode(a.node);
+        }
+        return this;
+    }
+
+    /**
+     * @description Whether arrivals that ask for the reader are glided to (a
+     * hook: false where nothing should move the view by itself).
+     * @returns {Boolean}
+     * @category Attention
+     */
+    bringsArrivalsIntoView () {
+        return true;
+    }
+
+    /**
+     * @description One glide that shows the whole arrival above the continue
+     * strip, its top staying on screen, never past the natural end.
+     * @param {Object} a - { top, height }
+     * @param {Object} geometry
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    bringIntoView (a, geometry) {
+        const target = Math.min(a.top + a.height + this.stripClearancePx() - geometry.clientHeight,
+            a.top - this.followMarginPx(), geometry.naturalHeight - geometry.clientHeight);
+        if (target > geometry.scrollTop + 0.5) {
+            this.glideTo(target, this.attentionGlideMs(), geometry.scrollTop);
+        }
+        return this;
+    }
+
+    /**
+     * @description How long the glide to an arrival takes.
+     * @returns {Number} ms
+     * @category Attention
+     */
+    attentionGlideMs () {
+        return 600;
+    }
+
+    /**
+     * @description Room kept under what is brought into view: the continue
+     * strip's height, so nothing is left under it.
+     * @returns {Number} px
+     * @category Attention
+     */
+    stripClearancePx () {
+        return this.scrollToBottomButton() ? this.scrollToBottomButton().stripHeightPx() : 0;
+    }
+
+    /**
+     * @description The share of a box that is on screen and clear of the strip
+     * when it shows.
+     * @param {Number} top
+     * @param {Number} height
+     * @param {Object} geometry
+     * @returns {Number} 0..1
+     * @category Attention
+     */
+    clearFractionFor (top, height, geometry) {
+        const button = this.scrollToBottomButton();
+        const cover = button && button.isButtonVisible() ? this.stripClearancePx() : 0;
+        const visible = Math.min(top + height, geometry.scrollTop + geometry.clientHeight - cover) - Math.max(top, geometry.scrollTop);
+        return height > 0 ? Math.max(0, Math.min(1, visible / Math.min(height, geometry.clientHeight - cover))) : 0;
+    }
+
+    // --- unseen lines ---
+
+    /**
+     * @description The node's line, or null.
+     * @param {SvNode} node
+     * @returns {String|null}
+     * @category Attention
+     */
+    labelForNode (node) {
+        const label = typeof node.nodeUnseenLabel === "function" ? node.nodeUnseenLabel() : null;
+        return label || null;
+    }
+
+    /**
+     * @description Notes a node as unseen (once).
+     * @param {SvNode} node
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    addUnseenNode (node) {
+        if (!this.unseenNodes().includes(node)) {
+            this.unseenNodes().push(node);
+        }
+        return this;
+    }
+
+    /**
+     * @description Drops unseen nodes whose tiles are gone or have been on
+     * screen (60% of them, or of the screen if taller, clear of the strip).
+     * Reads only the unseen tiles' positions; writes nothing.
+     * @param {Object} geometry
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    pruneUnseenForGeometry (geometry) {
+        const unseen = this.unseenNodes();
+        if (unseen.length === 0) {
+            return this;
+        }
+        this.setUnseenNodes(unseen.filter((node) => {
+            const tile = this.tileForNode(node);
+            if (!tile) {
+                return false;
+            }
+            const e = tile.element();
+            return this.clearFractionFor(e.offsetTop, e.offsetHeight, geometry) < 0.6;
+        }));
+        return this;
+    }
+
+    /**
+     * @description The line to show for what is unseen, or null: each distinct
+     * label once, in order of appearance.
+     * @returns {String|null}
+     * @category Attention
+     */
+    unseenLabel () {
+        const labels = [];
+        this.unseenNodes().forEach((node) => {
+            const label = this.labelForNode(node);
+            if (label && !labels.includes(label)) {
+                labels.push(label);
+            }
+        });
+        return labels.length ? labels.join(" · ") : null;
+    }
+
+    /**
+     * @description A tap on the line: one glide to the first unseen tile. A
+     * deliberate move by the reader, so they stay a reader.
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    revealFirstUnseen () {
+        const node = this.unseenNodes()[0];
+        const tile = node ? this.tileForNode(node) : null;
+        if (!tile) {
+            return this;
+        }
+        const g = this.scrollGeometry();
+        const e = tile.element();
+        const target = Math.min(e.offsetTop - this.followMarginPx(),
+            e.offsetTop + e.offsetHeight - (g.clientHeight - this.stripClearancePx()));
+        this.setIsFollowing(false);
+        this.glideTo(Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight)), this.linkGlideMs(), g.scrollTop);
+        return this;
+    }
+
+}.initThisCategory());
