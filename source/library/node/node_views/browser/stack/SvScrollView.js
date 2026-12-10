@@ -931,13 +931,15 @@
      * it. When it lands, the position becomes the reading position.
      * @param {Number} target - scrollTop to reach.
      * @param {Number} durationMs
-     * @param {Number} fromTop - the current scrollTop (from a snapshot).
+     * @param {Number} fromTop - unused: the glide starts from where the view is on its first frame (kept for callers that pass their snapshot).
      * @returns {SvScrollView}
      * @category Scrolling
      */
     glideTo (target, durationMs, fromTop) {
         const isNew = !this.isGliding();
-        this.setGlide({ from: fromTop, to: target, start: performance.now(), duration: durationMs });
+        // "from" is taken on the first frame, from where the view really is then
+        // (content can change between the caller's snapshot and that frame).
+        this.setGlide({ from: null, to: target, start: null, duration: durationMs });
         if (isNew) {
             requestAnimationFrame(() => this.stepGlide());
         }
@@ -953,6 +955,10 @@
         const glide = this.glide();
         if (!glide) {
             return this;
+        }
+        if (glide.from === null) {
+            glide.from = this.element().scrollTop; // read, before this frame's write
+            glide.start = performance.now();
         }
         const p = Math.min(1, (performance.now() - glide.start) / glide.duration);
         const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
