@@ -607,14 +607,33 @@
 
     /**
      * @description Records user input, arming (or extending) the user scroll
-     * session and cancelling any in-flight smooth scroll.
+     * session and ending any in-flight glide where it is.
      * @returns {SvScrollView} The SvScrollView instance.
      * @category Event Handling
      */
     recordUserInput () {
         const now = performance.now();
         this.setUserScrollSessionUntil(Math.max(this.userScrollSessionUntil(), now + this.userInputArmMs()));
-        this.setGlide(null); // the reader's gesture ends any programmatic scroll
+        this.endGlideHere();
+        return this;
+    }
+
+    /**
+     * @description The reader's gesture (a tap on a card, a wheel, a touch)
+     * ends a glide in flight, and where the view stopped becomes the reading
+     * position. Ending it without that left the reading position where it
+     * was before the glide began (the last send, or where the view landed),
+     * and the next layout pass restored the view to it: a tap on Roll during
+     * the card's arrival glide moved the view back up (2026-12-10, Dean).
+     * One read (scrollTop), in an input handler, before any write.
+     * @returns {SvScrollView}
+     * @category Scrolling
+     */
+    endGlideHere () {
+        if (this.isGliding()) {
+            this.setGlide(null);
+            this.deriveViewportRef();
+        }
         return this;
     }
 

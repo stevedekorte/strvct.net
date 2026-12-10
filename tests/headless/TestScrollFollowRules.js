@@ -229,6 +229,23 @@ function geo (scrollTop, extra = {}) {
         check(glided, "no user scroll: the card is glided on screen");
     }
 
+    console.log("\na tap or a scroll during a glide");
+    {
+        const v = view();
+        let glide = { from: 900, to: 1100, start: 0, duration: 600 };
+        let derived = 0;
+        let until = 0;
+        v.glide = () => glide;
+        v.setGlide = (g) => { glide = g; return v; };
+        v.deriveViewportRef = () => { derived++; return v; };
+        v.userScrollSessionUntil = () => until;
+        v.setUserScrollSessionUntil = (t) => { until = t; return v; };
+        v.recordUserInput();
+        check(glide === null && derived === 1, "the glide ends where it is, and that is the reading position now (nothing snaps back to where it began)");
+        v.recordUserInput();
+        check(derived === 1, "no glide in flight: the reading position is left alone");
+    }
+
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
