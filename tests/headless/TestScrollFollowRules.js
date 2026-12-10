@@ -310,8 +310,11 @@ function geo (scrollTop, extra = {}) {
     console.log("\nnarration decides the motion");
     {
         const withNode = (node) => { const v = view(); v.contentView = () => ({ node: () => node }); return v; };
-        check(withNode({ subviewsFollowNarration: () => true }).followsNarration() === true, "narrated here: followed");
-        const off = withNode({ subviewsFollowNarration: () => false });
+        const narrated = (b) => ({ conformsToProtocol: (p) => p === SvGlobals.get("SvNarratedContentProtocol"), subviewsFollowNarration: () => b });
+        check(withNode(narrated(true)).followsNarration() === true, "narrated here: followed");
+        check(withNode({ subviewsFollowNarration: () => false }).followsNarration() === true, "a node that does not conform to the protocol is not asked");
+        check(SvGlobals.get("SvConversation").prototype.conformsToProtocol(SvGlobals.get("SvNarratedContentProtocol")), "a conversation conforms");
+        const off = withNode(narrated(false));
         check(off.followsNarration() === false && off.sendGlides() === false && off.followsReveals() === false && off.bringsArrivalsIntoView() === false,
             "narration off: the send snaps, reveals and arrivals never move the view");
         check(withNode({}).followsNarration() === true, "content that does not say (no hint): followed, as before");
@@ -320,7 +323,7 @@ function geo (scrollTop, extra = {}) {
         check(withController({ isEnabled: () => true, playsHere: () => true }) === true, "a conversation narrated on this device follows");
         check(withController({ isEnabled: () => false, playsHere: () => true }) === false, "narration turned off: does not");
         check(withController({ isEnabled: () => true, playsHere: () => false }) === false, "narrated only for others (not heard here): does not");
-        check(withController(null) === false, "no narration controller (an assistant): does not");
+        check(withController(null) === false, "no narration controller: does not");
     }
 
     console.log("\n" + pass + " passed, " + fail + " failed");

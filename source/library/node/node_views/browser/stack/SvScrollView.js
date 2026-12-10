@@ -1649,8 +1649,8 @@
 
     /**
      * @description Whether the content is followed as it is narrated on this
-     * device (the content node's duck-typed subviewsFollowNarration(); true
-     * when it does not say). When it is not, nothing moves the view by
+     * device (SvNarratedContentProtocol; content that does not conform is
+     * followed, as before). When it is not, nothing moves the view by
      * itself: a send snaps to the top, and what appears later (a roll card, a
      * picture) gets its line in the strip instead of a glide.
      * @returns {Boolean}
@@ -1659,7 +1659,8 @@
     followsNarration () {
         const cv = this.contentView();
         const node = cv && cv.node ? cv.node() : null;
-        return !(node && typeof node.subviewsFollowNarration === "function") || node.subviewsFollowNarration();
+        const narrated = !!(node && node.conformsToProtocol && node.conformsToProtocol(SvNarratedContentProtocol));
+        return !narrated || node.subviewsFollowNarration();
     }
 
     /**
