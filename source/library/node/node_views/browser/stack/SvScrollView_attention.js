@@ -13,6 +13,9 @@
  * - nodeAsksForReaderAction(): it waits for this reader (a roll to make). While
  *   the reader is following, one glide brings it fully on screen, clear of the
  *   continue strip; otherwise it is left where it is and its line shows.
+ * - nodeIsFollowedWhenShown(): it is followed like revealed text (another
+ *   player's message): while the reader is following and the content follows
+ *   narration, one glide shows it; otherwise its line shows.
  * - nodeUnseenLabel(): a short line ("Roll requested") shown in the continue
  *   strip, in the link's own style, while the tile is off screen. It clears
  *   once the tile has been on screen; a tap on it brings the tile into view.
@@ -155,8 +158,10 @@
      */
     actOnArrival (a, geometry) {
         SvScrollTrace.shared().record("arrive", { node: a.node.svType(), top: a.top, h: a.height, top0: Math.round(geometry.scrollTop) });
-        const asks = this.seeksAttention(a.node) && a.node.nodeAsksForReaderAction();
-        if (asks && this.isFollowing() && !this.isInUserScrollSession() && this.bringsArrivalsIntoView()) {
+        const attentive = this.seeksAttention(a.node);
+        const asks = attentive && a.node.nodeAsksForReaderAction();
+        const followed = attentive && a.node.nodeIsFollowedWhenShown();
+        if ((asks || followed) && this.isFollowing() && !this.isInUserScrollSession() && this.bringsArrivalsIntoView()) {
             this.bringIntoView(a, geometry);
         } else if (this.labelForNode(a.node) && this.clearFractionFor(a.top, a.height, geometry) < 0.99) {
             this.addUnseenNode(a.node);

@@ -7,7 +7,8 @@
  * @interface
  * @classdesc Node-side contract for what a node's tile wants from the reader
  * when it appears in a scroll view (SvScrollView_attention): whether it asks
- * the reader to act (a roll to make), and the short line that says so while
+ * the reader to act (a roll to make), whether it is followed like revealed
+ * text (another player's message), and the short line that says so while
  * it is off screen. The scroll view asks only nodes that conform; any other
  * node appears without moving the view or showing a line.
  *
@@ -37,6 +38,16 @@
      * @category Attention
      */
     nodeIsSameItemAs (aNode) {
+    }
+
+    /**
+     * @description Whether the node is followed like revealed text when it
+     * appears (another player's message): while the reader follows narrated
+     * content, the view brings it on screen.
+     * @returns {Boolean}
+     * @category Attention
+     */
+    nodeIsFollowedWhenShown () {
     }
 
     /**

@@ -981,6 +981,16 @@
     }
 
     /**
+   * @description Whether this message is followed like revealed text when it
+   * appears (SvReaderAttentionProtocol); a plain message is not.
+   * @returns {Boolean}
+   * @category Attention
+   */
+    nodeIsFollowedWhenShown () {
+        return false;
+    }
+
+    /**
    * @description The line shown while this message is off screen
    * (SvReaderAttentionProtocol); a plain message has none.
    * @returns {String|null}
