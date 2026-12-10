@@ -234,6 +234,29 @@
     // --- unseen lines ---
 
     /**
+     * @description A placed element (a picture inside a reply) is on show:
+     * the first time its key is seen, it is revealed (revealPlacedElement),
+     * unless the view is still landing (loading, not news). Later showings of
+     * the same key (a rebuilt tile, a rewritten value) are not news either.
+     * @param {Element} element
+     * @param {String} key
+     * @param {String} label - e.g. "Picture"
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    notePlacedElementShown (element, key, label) {
+        const shown = this.shownPlacedKeys();
+        if (shown.has(key)) {
+            return this;
+        }
+        shown.add(key);
+        if (!this.isLanding()) {
+            this.revealPlacedElement(element, label);
+        }
+        return this;
+    }
+
+    /**
      * @description Something placed inside a tile (a picture in a reply) has
      * just been shown: followed like revealed text while the reader follows
      * the narration; otherwise, if it is off screen, noted as unseen with its

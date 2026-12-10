@@ -333,6 +333,17 @@
         }
 
         /**
+         * @member {Set} shownPlacedKeys - Keys of the elements placed inside
+         * tiles (pictures in a reply) that have been shown, so each is
+         * announced once however often its tile is rebuilt.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("shownPlacedKeys", null);
+            slot.setSlotType("Set");
+        }
+
+        /**
          * @member {Number} landedAt - While the view lands on new content: when
          * the last tile appeared (null until one has). Tiles appearing within
          * landingSettleMs() of it are the conversation loading, not arrivals.
@@ -373,6 +384,7 @@
         this.setIsRegisteredForBrowserDrop(true);
         this.setPendingProgrammaticScrolls([]);
         this.setNoticedNodes(new Set());
+        this.setShownPlacedKeys(new Set());
         this.setUnseenNodes([]);
         return this;
     }
@@ -1499,6 +1511,7 @@
         this.setIsFollowing(true);
         this.setHasScrolledUpSinceFollowing(false);
         this.setNoticedNodes(new Set());
+        this.setShownPlacedKeys(new Set());
         this.setUnseenNodes([]);
         this.setPendingAnchorNode(null);
         this.setLandedAt(null);

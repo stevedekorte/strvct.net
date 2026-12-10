@@ -297,6 +297,7 @@
         this.setShouldStoreSubnodes(false);
         this.setCanDelete(false);
         this.addProtocol(SvReaderAttentionProtocol);
+        this.addProtocol(SvInlineFigureSourceProtocol);
     }
 
     /**
@@ -1001,15 +1002,15 @@
     }
 
     /**
-   * @description Pictures placed inside this message (see
-   * SvChatMessageTile.syncInlineFigures), from the conversation's duck-typed
-   * inlineFiguresForMessage(); none by default.
+   * @description Pictures placed inside this message (SvInlineFigureSourceProtocol;
+   * drawn by SvChatMessageTile.syncInlineFigures): its conversation's
+   * inlineFiguresForMessage(), none without one.
    * @returns {Array} [{ key, afterSentence, alt, asyncSrc }]
    * @category Inline Figures
    */
     inlineFigures () {
         const conv = this.conversation ? this.conversation() : null;
-        return conv && typeof conv.inlineFiguresForMessage === "function" ? conv.inlineFiguresForMessage(this) : [];
+        return conv ? conv.inlineFiguresForMessage(this) : [];
     }
 
     /**

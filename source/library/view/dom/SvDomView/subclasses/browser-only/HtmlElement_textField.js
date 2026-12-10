@@ -50,7 +50,30 @@ const newClass = (class HTMLElement_textField extends HTMLElement {
     }
 
     /**
- * @description Merge from.
+ * @description Whether this element was put here by a view, not by the text
+ * it shows (a picture placed inside a reply, SvChatMessageTile): marked
+ * data-merge-skip, it is left where it is by mergeFrom.
+ * @returns {Boolean}
+ * @category Element Manipulation
+ */
+    isMergeSkipped () {
+        return this.hasAttribute("data-merge-skip");
+    }
+
+    /**
+ * @description The child nodes that come from the merged text, in order:
+ * every child except the view's own (isMergeSkipped).
+ * @returns {Array} The child nodes.
+ * @category Element Manipulation
+ */
+    mergeableChildNodes () {
+        return Array.from(this.childNodes).filter(child => !(child.nodeType === Node.ELEMENT_NODE && child.isMergeSkipped()));
+    }
+
+    /**
+ * @description Merge from. Children are matched by position among the
+ * mergeable ones, so an element a view placed among them (data-merge-skip)
+ * stays where it is and never shifts what follows it.
  * @param {HTMLElement} remoteElement - The remote element.
  * @returns {void}
  * @category Element Manipulation
@@ -67,7 +90,7 @@ const newClass = (class HTMLElement_textField extends HTMLElement {
         //console.log("         this.innerHTML: " + this.innerHTML);
         //console.log("remoteElement.innerHTML: " + remoteElement.innerHTML);
 
-        const localChildNodes = Array.from(this.childNodes);
+        const localChildNodes = this.mergeableChildNodes();
         const remoteChildNodes = Array.from(remoteElement.childNodes);
 
         // walk through the source
@@ -85,10 +108,10 @@ const newClass = (class HTMLElement_textField extends HTMLElement {
                 // special case for cut off tags
                 if (i === localChildNodes.length - 1 && localChildNode.nodeType === Node.TEXT_NODE && remoteChildNode.nodeType !== Node.TEXT_NODE) {
                 // this can happen if last string ended on an incomplete tag e.g. "...<" but the tag is now complete
-                    this.removeChild(localChildNode);
                     assert(remoteChildNode.nodeType === Node.ELEMENT_NODE);
-                    localChildNode = remoteChildNode.clone();
-                    this.appendChild(localChildNode);
+                    const completed = remoteChildNode.clone();
+                    this.replaceChild(completed, localChildNode); // in place: a view's element after it stays after it
+                    localChildNode = completed;
                 }
 
                 assert(localChildNode.nodeType === remoteChildNode.nodeType);
@@ -101,7 +124,9 @@ const newClass = (class HTMLElement_textField extends HTMLElement {
                         localChildNode.mergeFrom(remoteChildNode);
                         break;
                     case Node.TEXT_NODE:
-                        localChildNode.textContent = remoteChildNode.textContent;
+                        if (localChildNode.textContent !== remoteChildNode.textContent) {
+                            localChildNode.textContent = remoteChildNode.textContent;
+                        }
                         break;
                     default:
                         throw new Error("unhandled node type " + localChildNode.nodeType);

@@ -416,19 +416,21 @@
     // --- Inline figures (a picture placed inside the reply) ---
 
     /**
-     * @description Draws the node's inline figures (duck-typed inlineFigures():
+     * @description Draws the node's inline figures (SvInlineFigureSourceProtocol:
      * [{ key, afterSentence, alt, asyncSrc }]) inside the value, each after the
      * speakable element with that index (-1: before the first). Runs before
      * syncDisclosure, so a figure after a sentence not yet spoken is hidden
      * with what follows it, and shows when the voice moves past that sentence.
-     * Idempotent: a figure already in place is left alone.
+     * Idempotent: a figure already in place is left alone. Each figure is
+     * marked data-merge-skip, so the streamed text merging into the value
+     * (HTMLElement.mergeFrom) passes over it and it stays after its sentence.
      * @returns {SvChatMessageTile}
      * @category Inline Figures
      */
     syncInlineFigures () {
         const node = this.node();
         const root = this.valueView() ? this.valueView().element() : null;
-        if (!root || !node || typeof node.inlineFigures !== "function") {
+        if (!root || !node || !node.conformsToProtocol || !node.conformsToProtocol(SvInlineFigureSourceProtocol)) {
             return this;
         }
         const figures = node.inlineFigures();
@@ -475,6 +477,7 @@
         const fig = document.createElement("figure");
         fig.className = "SvInlineFigure";
         fig.setAttribute("data-inline-figure", f.key);
+        fig.setAttribute("data-merge-skip", ""); // the view's, not the text's: mergeFrom leaves it in place
         const img = document.createElement("img");
         img.alt = f.alt || "";
         fig.appendChild(img);
@@ -498,7 +501,10 @@
     /**
      * @description The first time a figure is shown (not hidden by disclosure),
      * the enclosing scroll view follows it like revealed text, or, when the
-     * reader is reading elsewhere, notes it as unseen ("Picture").
+     * reader is reading elsewhere, notes it as unseen ("Picture"). The scroll
+     * view remembers which figures it has shown, by key, so a rebuilt tile or
+     * a rewritten value (which draws the figure again) does not announce it
+     * again.
      * @returns {SvChatMessageTile}
      * @category Inline Figures
      */
@@ -508,9 +514,8 @@
         if (!root || !scrollView) {
             return this;
         }
-        root.querySelectorAll("figure[data-inline-figure]:not([data-pd-hidden]):not([data-shown])").forEach((fig) => {
-            fig.setAttribute("data-shown", "");
-            scrollView.revealPlacedElement(fig, "Picture");
+        root.querySelectorAll("figure[data-inline-figure]:not([data-pd-hidden])").forEach((fig) => {
+            scrollView.notePlacedElementShown(fig, fig.getAttribute("data-inline-figure"), "Picture");
         });
         return this;
     }
