@@ -579,6 +579,23 @@
     // --- anchor scroll ---
 
     /**
+   * @description View hint (SvScrollView.followsNarration): whether this
+   * conversation is followed as it is narrated on this device: its narration
+   * controller is on and plays here. When not, the view moves only for the
+   * local user's send (a snap). A conversation with no narration controller
+   * (an assistant) is never followed.
+   * @returns {Boolean}
+   * @category Scrolling
+   */
+    subviewsFollowNarration () {
+        const controller = typeof this.narrationController === "function" ? this.narrationController() : null;
+        if (!controller || typeof controller.isEnabled !== "function" || !controller.isEnabled()) {
+            return false;
+        }
+        return typeof controller.playsHere !== "function" || controller.playsHere();
+    }
+
+    /**
    * @description Posts a requestAnchorScroll notification asking the view to scroll
    * the given message to the top of the viewport. This disengages auto-scroll
    * so the user can read at their own pace while new content grows below.

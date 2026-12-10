@@ -307,6 +307,22 @@ function geo (scrollTop, extra = {}) {
         check(anchored === null, "another player's message is never pinned");
     }
 
+    console.log("\nnarration decides the motion");
+    {
+        const withNode = (node) => { const v = view(); v.contentView = () => ({ node: () => node }); return v; };
+        check(withNode({ subviewsFollowNarration: () => true }).followsNarration() === true, "narrated here: followed");
+        const off = withNode({ subviewsFollowNarration: () => false });
+        check(off.followsNarration() === false && off.sendGlides() === false && off.followsReveals() === false && off.bringsArrivalsIntoView() === false,
+            "narration off: the send snaps, reveals and arrivals never move the view");
+        check(withNode({}).followsNarration() === true, "content that does not say (no hint): followed, as before");
+        const conv = Object.create(SvGlobals.get("SvConversation").prototype);
+        const withController = (c) => { conv.narrationController = () => c; return conv.subviewsFollowNarration(); };
+        check(withController({ isEnabled: () => true, playsHere: () => true }) === true, "a conversation narrated on this device follows");
+        check(withController({ isEnabled: () => false, playsHere: () => true }) === false, "narration turned off: does not");
+        check(withController({ isEnabled: () => true, playsHere: () => false }) === false, "narrated only for others (not heard here): does not");
+        check(withController(null) === false, "no narration controller (an assistant): does not");
+    }
+
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
