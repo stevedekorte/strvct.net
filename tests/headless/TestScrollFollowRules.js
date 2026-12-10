@@ -312,12 +312,14 @@ function geo (scrollTop, extra = {}) {
         const withNode = (node) => { const v = view(); v.contentView = () => ({ node: () => node }); return v; };
         const narrated = (b) => ({ conformsToProtocol: (p) => p === SvGlobals.get("SvNarratedContentProtocol"), subviewsFollowNarration: () => b });
         check(withNode(narrated(true)).followsNarration() === true, "narrated here: followed");
-        check(withNode({ subviewsFollowNarration: () => false }).followsNarration() === true, "a node that does not conform to the protocol is not asked");
+        const duck = SvGlobals.get("SvNode").clone();
+        duck.subviewsFollowNarration = () => false;
+        check(withNode(duck).followsNarration() === true, "a node that does not conform to the protocol is not asked");
         check(SvGlobals.get("SvConversation").prototype.conformsToProtocol(SvGlobals.get("SvNarratedContentProtocol")), "a conversation conforms");
         const off = withNode(narrated(false));
         check(off.followsNarration() === false && off.sendGlides() === false && off.followsReveals() === false && off.bringsArrivalsIntoView() === false,
             "narration off: the send snaps, reveals and arrivals never move the view");
-        check(withNode({}).followsNarration() === true, "content that does not say (no hint): followed, as before");
+        check(withNode(SvGlobals.get("SvNode").clone()).followsNarration() === true, "content that does not say (no hint): followed, as before");
         const conv = Object.create(SvGlobals.get("SvConversation").prototype);
         const withController = (c) => { conv.narrationController = () => c; return conv.subviewsFollowNarration(); };
         check(withController({ isEnabled: () => true, playsHere: () => true }) === true, "a conversation narrated on this device follows");

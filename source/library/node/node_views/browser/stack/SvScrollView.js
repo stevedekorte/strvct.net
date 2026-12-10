@@ -1659,7 +1659,7 @@
     followsNarration () {
         const cv = this.contentView();
         const node = cv && cv.node ? cv.node() : null;
-        const narrated = !!(node && node.conformsToProtocol && node.conformsToProtocol(SvNarratedContentProtocol));
+        const narrated = !!node && node.conformsToProtocol(SvNarratedContentProtocol); // a content view's node: always an SvNode
         return !narrated || node.subviewsFollowNarration();
     }
 
