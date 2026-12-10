@@ -177,13 +177,14 @@
         e.style.opacity = 1;
         // The sentence currently being narrated. Hue alone is a weak signal at body
         // size — the light theme's red sits at only 1.9:1 against the body ink — so
-        // the theme supplies a SECOND channel too: a wash on a light ground, a glow
-        // on a dark one. Both default to inert, so a theme that wants neither gets
-        // colour only. All three are paint-only; none triggers layout, which matters
-        // because this runs on every sentence advance.
+        // the theme supplies a SECOND channel too: a wash or a heavier stroke on a
+        // light ground, a glow on a dark one. All default to inert, so a theme that
+        // wants none gets colour only. All are paint-only; none triggers layout,
+        // which matters because this runs on every sentence advance.
         e.style.color = "var(--sv-speaking-color)";
         e.style.backgroundColor = "var(--sv-speaking-bg)";
         e.style.textShadow = "var(--sv-speaking-shadow)";
+        e.style.webkitTextStroke = "var(--sv-speaking-stroke)";
         return this;
     }
 
@@ -202,6 +203,7 @@
         // paragraph ends up wearing the active-sentence treatment.
         e.style.backgroundColor = "";
         e.style.textShadow = "";
+        e.style.webkitTextStroke = "";
         return this;
     }
 

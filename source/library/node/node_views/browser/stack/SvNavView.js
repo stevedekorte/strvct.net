@@ -583,18 +583,10 @@
      */
     makeOrientationRight () { // nav view is on left, other view is on right
         this.setFlexDirection("column");
-        this.applyLayerAnswer(); // the column's width is written in one place
+        this.applyLayerAnswer(); // the column's width and right border are written in one place
 
         this.setMinAndMaxHeight("100%");
 
-        // Only show border when not on mobile — and not when this column's
-        // right edge is the boundary of a COLLAPSED companion: a closed
-        // region draws no rule, so the user sees only the pill there.
-        if (!SvWebBrowserWindow.shared().isOnMobile() && !this.companionBoundaryIsBare()) {
-            this.setBorderRight("1px solid var(--sv-hairline)");
-        } else {
-            this.setBorderRight(null);
-        }
         this.setBorderBottom(null);
 
         this.scrollView().setIsVertical(true);
@@ -665,16 +657,37 @@
     }
 
     /**
-     * @description Whether this column's right border would double as the
-     * boundary of a collapsed companion (found by adjacentCompanionView —
-     * only the deepest column touches it, at any navigation depth). A closed
-     * region draws no hairline: the user sees only the pill.
+     * @description Draws the hairline at this column's right edge only when
+     * something sits right of it to divide it from, and not on mobile. One
+     * rule per divider: a column that ends its row leaves the edge to
+     * whatever encloses the row (the window's edge, or the next anchored
+     * pane's left border, which would otherwise make a 2px line).
+     * @param {Object} answer - the column's layer answer
+     * @returns {SvNavView}
+     * @category Styling
+     */
+    syncRightBorder (answer) {
+        const draws = !SvWebBrowserWindow.shared().isOnMobile() && this.hasRightNeighbor(answer);
+        this.setBorderRight(draws ? "1px solid var(--sv-hairline)" : null);
+        return this;
+    }
+
+    /**
+     * @description Whether anything sits right of this column. The deepest
+     * column touching a companion (adjacentCompanionView, at any navigation
+     * depth) has one only while the companion is expanded: a closed region
+     * draws no hairline, so the user sees only the pill. Otherwise a column
+     * has one unless its answer says it ends the row.
+     * @param {Object} answer - the column's layer answer
      * @returns {Boolean}
      * @category Styling
      */
-    companionBoundaryIsBare () {
+    hasRightNeighbor (answer) {
         const companion = this.adjacentCompanionView();
-        return !!(companion && companion.isExpanded && !companion.isExpanded());
+        if (companion) {
+            return !(companion.isExpanded && !companion.isExpanded());
+        }
+        return !answer.endsTheRow;
     }
 
     /**
@@ -1173,6 +1186,7 @@
         const current = this.currentLayerAnswer();
         if (current && this.isVertical()) {
             this.writeWidthForRule(current);
+            this.syncRightBorder(current); // whether the column ends the row is in the answer too
         }
         return this;
     }
