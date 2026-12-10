@@ -4,6 +4,7 @@
     "SvStackView.js",
     "SvDetailView.js",
     "SvNavView.js",
+    "SvReaderAttentionProtocol.js",
     "SvScrollView.js",
     "SvScrollView_follow.js",
     "SvScrollView_attention.js",

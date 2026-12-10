@@ -17,7 +17,10 @@
  *   reader was last following, never at the bottom;
  * - any user scroll makes the reader a reader; reaching the end makes them a
  *   follower again;
- * - unseen lines: each label once, in order; a node with no label is not one.
+ * - unseen lines: each label once, in order; a node with no label is not one;
+ *   only nodes conforming to SvReaderAttentionProtocol are asked;
+ * - landing lasts until tiles stop appearing, so a slow load is not news;
+ * - an arrival never glides during a user scroll (an iOS momentum flick).
  *
  * Usage (from the strvct root):
  *   node tests/headless/TestScrollFollowRules.js
@@ -64,6 +67,12 @@ function view (state = {}) {
     v.scrollToBottomButton = () => ({ stripHeightPx: () => 104, isButtonVisible: () => !!s.stripShown });
     v.state = s;
     return v;
+}
+
+/** A node that conforms to SvReaderAttentionProtocol, with the given answers. */
+function attentive (answers = {}) {
+    const P = SvGlobals.get("SvReaderAttentionProtocol");
+    return Object.assign({ conformsToProtocol: (p) => p === P, nodeAsksForReaderAction: () => false, nodeUnseenLabel: () => null }, answers);
 }
 
 /** A geometry snapshot (content 3000px tall, a 607px viewport, as the desktop narration view). */
@@ -139,13 +148,16 @@ function geo (scrollTop, extra = {}) {
 
     console.log("\nunseen lines");
     {
-        const roll = { nodeUnseenLabel: () => "Roll requested" };
-        const ana = { nodeUnseenLabel: () => "New message from Ana" };
-        const quiet = {};
+        const roll = attentive({ nodeUnseenLabel: () => "Roll requested" });
+        const ana = attentive({ nodeUnseenLabel: () => "New message from Ana" });
+        const quiet = attentive();
         const v = view({ unseenNodes: [roll, ana, roll, quiet] });
         check(v.unseenLabel() === "Roll requested · New message from Ana", "each label once, in order of appearance");
         check(view().unseenLabel() === null, "nothing unseen: no line");
         check(v.labelForNode(quiet) === null, "a node without a label is never a line");
+        check(v.labelForNode({ nodeUnseenLabel: () => "Duck" }) === null, "a node that does not conform to the protocol is not asked");
+        const msg = SvGlobals.get("SvConversationMessage");
+        check(msg && msg.prototype.conformsToProtocol(SvGlobals.get("SvReaderAttentionProtocol")), "a conversation message conforms (asks nothing, no line, by default)");
         const c = view();
         check(c.clearFractionFor(2007, 200, geo(1500)) === 0.5, "half of a tile on screen counts as half (it clears at 60%)");
         c.state.stripShown = true;
@@ -163,6 +175,56 @@ function geo (scrollTop, extra = {}) {
         glide = null;
         v.bringIntoView({ top: 1900, height: 180 }, geo(1800));
         check(glide === null, "already on screen and clear: no move");
+    }
+
+    console.log("\nlanding");
+    {
+        const v = view();
+        let landedAt = null;
+        v.landedAt = () => landedAt;
+        v.setLandedAt = (t) => { landedAt = t; return v; };
+        v.noticedNodes = () => v.state.noticed || (v.state.noticed = new Set());
+        v.scrollIntent = () => "preserve";
+        v.pendingAnchorNode = () => null;
+        const tiles = [];
+        v.contentView = () => ({ subviews: () => tiles });
+        const tile = (node) => ({ node: () => node, element: () => ({ isConnected: true, offsetTop: 0, offsetHeight: 100 }) });
+        const realNow = performance.now.bind(performance);
+        let now = 100000;
+        performance.now = () => now;
+        try {
+            check(v.isLanding() === true, "nothing has appeared yet: still landing, however long the load takes");
+            now += 5000;
+            tiles.push(tile(attentive()));
+            check(v.noticeArrivals(geo(0)).length === 0, "the history, appearing 5s after the view opened: loading, not news");
+            now += 1000;
+            tiles.push(tile(attentive()));
+            check(v.noticeArrivals(geo(0)).length === 0, "more of it, 1s later: still loading");
+            now += 1400;
+            check(v.isLanding() === true, "1.4s after the last tile: still landing");
+            now += 200;
+            tiles.push(tile(attentive()));
+            check(v.noticeArrivals(geo(0)).length === 1, "a tile after 1.5s with none: an arrival");
+        } finally {
+            performance.now = realNow;
+        }
+    }
+
+    console.log("\nan arrival during a user scroll");
+    {
+        const v = view();
+        let glided = false;
+        let unseen = null;
+        v.bringsArrivalsIntoView = () => true;
+        v.bringIntoView = () => { glided = true; return v; };
+        v.addUnseenNode = (n) => { unseen = n; return v; };
+        const roll = attentive({ nodeAsksForReaderAction: () => true, nodeUnseenLabel: () => "Roll requested" });
+        v.isInUserScrollSession = () => true;
+        v.actOnArrival({ node: roll, top: 2800, height: 180 }, geo(2000));
+        check(!glided && unseen === roll, "a momentum flick in progress: no glide, the line shows instead");
+        v.isInUserScrollSession = () => false;
+        v.actOnArrival({ node: roll, top: 2800, height: 180 }, geo(2000));
+        check(glided, "no user scroll: the card is glided on screen");
     }
 
     console.log("\n" + pass + " passed, " + fail + " failed");

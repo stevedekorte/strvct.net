@@ -8,7 +8,7 @@
  * @class SvScrollView_attention
  * @extends SvScrollView
  * @classdesc What the view does when a tile appears. The node says what it is,
- * by duck-typed hints, never the view by its class:
+ * through SvReaderAttentionProtocol, never the view by its class:
  *
  * - nodeAsksForReaderAction(): it waits for this reader (a roll to make). While
  *   the reader is following, one glide brings it fully on screen, clear of the
@@ -17,16 +17,18 @@
  *   strip, in the link's own style, while the tile is off screen. It clears
  *   once the tile has been on screen; a tap on it brings the tile into view.
  *
- * Tiles that appear while the view is landing on a conversation (within
- * landingSettleMs() of resetForNewContent) are the conversation loading, and
- * are only noted. A tile appearing after that also ends the landing pin
+ * Tiles that appear while the view is landing on a conversation are the
+ * conversation loading, and are only noted. Landing lasts until no new tile
+ * has appeared for landingSettleMs(), counted from the first tile, so a slow
+ * cold load, or a guest's history arriving seconds after the view opened, is
+ * still loading, not news. A tile appearing after that also ends the landing pin
  * ("bottom" intent), so new content is never followed just because the reader
  * opened the conversation and has not scrolled.
  */
 (class SvScrollView_attention extends SvScrollView {
 
     /**
-     * @description How long after landing appearing tiles count as loading.
+     * @description How long without a new tile ends the landing.
      * @returns {Number} ms
      * @category Attention
      */
@@ -35,12 +37,24 @@
     }
 
     /**
-     * @description Whether the view is still landing on its content.
+     * @description Whether the view is still landing on its content: no tile
+     * has appeared yet, or the last one appeared within landingSettleMs().
      * @returns {Boolean}
      * @category Attention
      */
     isLanding () {
-        return performance.now() - this.landedAt() < this.landingSettleMs();
+        return this.landedAt() === null || performance.now() - this.landedAt() < this.landingSettleMs();
+    }
+
+    /**
+     * @description Whether the view asks a node about its arrival
+     * (SvReaderAttentionProtocol).
+     * @param {SvNode} node
+     * @returns {Boolean}
+     * @category Attention
+     */
+    seeksAttention (node) {
+        return !!(node && node.conformsToProtocol && node.conformsToProtocol(SvReaderAttentionProtocol));
     }
 
     /**
@@ -62,7 +76,10 @@
             const node = tile.node ? tile.node() : null;
             if (node && !noticed.has(node) && tile.element().isConnected) {
                 noticed.add(node);
-                if (!landing) {
+                if (landing) {
+                    this.setLandedAt(performance.now()); // still loading: landing lasts until tiles stop appearing
+                }
+                if (!landing || node === this.pendingAnchorNode()) {
                     arrivals.push({ tile, node, top: tile.element().offsetTop, height: tile.element().offsetHeight });
                 }
             }
@@ -105,8 +122,8 @@
      * @category Attention
      */
     actOnArrival (a, geometry) {
-        const asks = typeof a.node.nodeAsksForReaderAction === "function" && a.node.nodeAsksForReaderAction();
-        if (asks && this.isFollowing() && this.bringsArrivalsIntoView()) {
+        const asks = this.seeksAttention(a.node) && a.node.nodeAsksForReaderAction();
+        if (asks && this.isFollowing() && !this.isInUserScrollSession() && this.bringsArrivalsIntoView()) {
             this.bringIntoView(a, geometry);
         } else if (this.labelForNode(a.node) && this.clearFractionFor(a.top, a.height, geometry) < 0.99) {
             this.addUnseenNode(a.node);
@@ -185,7 +202,7 @@
      * @category Attention
      */
     labelForNode (node) {
-        const label = typeof node.nodeUnseenLabel === "function" ? node.nodeUnseenLabel() : null;
+        const label = this.seeksAttention(node) ? node.nodeUnseenLabel() : null;
         return label || null;
     }
 

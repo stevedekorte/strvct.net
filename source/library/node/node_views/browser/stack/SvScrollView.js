@@ -317,14 +317,15 @@
         }
 
         /**
-         * @member {Number} landedAt - When this view last landed on new content
-         * (resetForNewContent); tiles appearing within landingSettleMs() of it
-         * are the conversation loading, not new arrivals.
+         * @member {Number} landedAt - While the view lands on new content: when
+         * the last tile appeared (null until one has). Tiles appearing within
+         * landingSettleMs() of it are the conversation loading, not arrivals.
          * @category State
          */
         {
-            const slot = this.newSlot("landedAt", 0);
+            const slot = this.newSlot("landedAt", null);
             slot.setSlotType("Number");
+            slot.setAllowsNullValue(true);
         }
 
         /**
@@ -1341,7 +1342,7 @@
         this.setNoticedNodes(new Set());
         this.setUnseenNodes([]);
         this.setPendingAnchorNode(null);
-        this.setLandedAt(performance.now());
+        this.setLandedAt(null);
         this.setScrollIntent("bottom");
         this.applyScrollIntent();
         return this;

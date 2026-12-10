@@ -296,6 +296,7 @@
         this.setShouldStore(true);
         this.setShouldStoreSubnodes(false);
         this.setCanDelete(false);
+        this.addProtocol(SvReaderAttentionProtocol);
     }
 
     /**
@@ -955,6 +956,26 @@
    */
     speakerName () {
         return this.key();
+    }
+
+    /**
+   * @description Whether this message waits for the reader to act
+   * (SvReaderAttentionProtocol); a plain message does not.
+   * @returns {Boolean}
+   * @category Attention
+   */
+    nodeAsksForReaderAction () {
+        return false;
+    }
+
+    /**
+   * @description The line shown while this message is off screen
+   * (SvReaderAttentionProtocol); a plain message has none.
+   * @returns {String|null}
+   * @category Attention
+   */
+    nodeUnseenLabel () {
+        return null;
     }
 
     /**
