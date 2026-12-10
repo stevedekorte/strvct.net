@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-01 · 6a11b1f1
+Site build: STRVCT · 2026-12-04 · 3a7ff374
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -6036,6 +6036,7 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Sv Companion View](Sv%20Companion%20View/index.html) — Framework side of the companion panel: any node can declare a companion, owned and laid out by the stack's detail view.
 - [Boot Loading View](Boot%20Loading%20View/index.html) — Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
 - [Summary Format Templates](Summary%20Format/index.html) — Status: phase 1 (template rendering) implemented 2026-08-06; phase 2 (structured editing UI) planned, not started.
+- [Calendar Views](Calendar%20Views/index.html) — Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
 
 ## Later
 
@@ -6526,6 +6527,160 @@ The sketch that stood here proposed five hints. The companion took one and left 
 | `setNodeAuxiliaryMaxColumns(n)` | Not built; the embedded browser compacts within its own width. |
 
 **No node in the framework or the app supplies a companion yet**, so none of this has been seen in use. The companion's code is kept and nothing is spent on it until one does (Compaction Coordinator, decision 17); the missing hints wait for that node too.
+
+
+---
+
+<!-- Page: docs/Plans/Calendar Views -->
+Source: /docs/Plans/Calendar%20Views/
+
+# Calendar Views
+
+Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
+
+**Status:** proposed 2026-12-09, not started; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
+
+![A mock-up of the pickers: the day of the month, the weekday of the month, and a full date drawn as a grid on a desktop and as drill-in lists on a watch](mockup.png)
+
+*A hand-made mock-up (2026-12-10), not the framework's rendering: the day-of-month grid with "Last day" filling its row, the weekday-of-month picker, and one date tree drawn two ways.*
+
+## Why
+
+A date can be inspected and picked today, but not in a form anyone recognizes as a calendar. `SvDateField` drills through `SvDateNode` → `SvYearNode` → `SvMonthNode` → `SvDayNode`, so picking a day means choosing from a list of years, then a list of months, then a list of up to 31 days, one per row. That is correct naked objects, but it is slow, and it hides the shape people look for: days in rows of seven.
+
+Calendars are known to be hard. Almost all of that difficulty lies in the events calendar (week and day views, timed and overlapping events, recurrence editing, dragging), and in confusing a date with a moment in time. This plan does neither. It covers picking a day, which mostly needs only a layout.
+
+## First use: the day of the month for a monthly event
+
+An app scheduling something "every month on the 15th" needs one value: a day of the month. That is not a date. It belongs to no particular month, so there are no weekdays to align to and no year. The picker is a block of the numbers 1 to 31, seven to a row, plus a "Last day" cell after the 31st that fills the rest of its row, so it is chosen like any day and reached with the arrow keys:
+
+```
+  1   2   3   4   5   6   7
+  8   9  10  11  12  13  14
+ 15  16  17  18  19  20  21
+ 22  23  24  25  26  27  28
+ 29  30  31 [  Last day   ]
+```
+
+- **The value** is a number: 1 to 31 for that day, and -1 for the last day of the month. This is iCalendar's `BYMONTHDAY` (RFC 5545), so a schedule can be exported to a calendar invite without translating it.
+- **Days 29 to 31** do not occur in every month. What happens in a shorter month (falling back to the last day, or skipping the month) is the schedule's rule, not the picker's. The picker states it under the grid, in text the owner supplies ("In shorter months, the last day"). It shows the note when 29, 30 or 31 is chosen, so the person choosing learns the rule at the moment it applies.
+- **Its summary** reads as an ordinal ("15th", "Last day") through `Intl.PluralRules` with `type: "ordinal"`, translated at the model→view boundary like any label.
+
+## What exists to build on
+
+- **Options nodes** (`SvOptionsNode` / `SvOptionNode`, `node/fields/subclasses/options/`). This is strvct's field for picking one or several values from a set of items (`{ label, subtitle, value }`). It builds a temporary `SvOptionNode` cell per item, marks the picked ones, and writes the pick to the target slot. The items can come from a closure (`validItemsClosure`) that is re-read each time the field is opened, and the cells are rebuilt only when the items differ. It is already the general "choose from a computed set" piece; what it lacks is a grid layout.
+- **The wrapping grid** (`SvTilesView_grid`, Plans/Tile Container Views). A node that answers `nodeChildrenLayout()` `"grid"` has its subnodes laid out as cells, each at least `nodeChildrenTileWidth` wide, as many per row as fit. Arrow keys already move in two dimensions, and a cell is the child's ordinary tile, so selection and theming carry over.
+- **The date nodes** under `node/fields/subclasses/date/`: `SvDateNode` → `SvYearNode` → `SvMonthNode` → `SvDayNode`, drilled as lists. The year list is fixed (`startYear` 2000, `yearRange` 20).
+
+## The shape: options laid out as grids
+
+Every picker in this plan is the same thing: **an options node whose cells are laid out as a grid.** The day of the month, the weekday of the month, the days of a month, the months of a year and a block of years differ only in their items and their column count. So the work goes into the shared pieces, and each picker is a small configuration of them. The same pieces serve uses that are not calendars at all: a palette of swatches, a keypad, a set of dice, any enumerated slot better shown as a block than a list.
+
+### Temporary cells, stored values
+
+Only the picked value is stored: a number, kept in the owner's slot. The cells are temporary nodes, built when the picker is first opened and never stored. A picker that is never opened costs nothing.
+
+- **Choosing is an action.** A tap on a cell picks it; the options node writes the value to the target slot, which is the one stored change and goes through the normal save path.
+- **The pick changes in place.** When the value changes, only the old and new cells' picked state changes (and their look, through `themeClassName`); the cells stay the same objects, so their tiles stay and keyboard focus is kept. Today `SvOptionsNode.setupSubnodes` rebuilds every cell when either the items or the picks differ; it should rebuild only when the items differ and otherwise call `syncPicksToSubnodes`. This is a fix to the shared node, so every options field gains it.
+- **Headless.** Because the picker is model nodes, a test can open the field, pick the cell for 15 and check the slot, with no DOM.
+
+### A full date is a tree, computed lazily
+
+A full date is reached in levels: a block of years, a year, a month, a day. Those levels are a tree, so the picker models them as one: a node per level, each computing its children from its own number when it is first opened, all of them temporary.
+
+```
+years window (one position: the block shown)      temporary
+ └─ 2026                                           computed from the block
+     └─ December                                   computed from the year
+         └─ 1 … 31 (with weekday headers, blanks)  computed from the month
+```
+
+- **Only the levels opened exist.** Opening December builds its days; nothing builds the other months' days. Closed levels have nothing pointing to them and are collected; they were never stored, so there is nothing to clean up.
+- **The top level is a window.** It is the one place with a position (the block of years shown), and previous and next move it. Below it everything is drill-in, so any year is reachable without a list of years, which replaces `SvDateNode`'s fixed twenty-year list.
+- **Previous and next month** move to the neighbouring month node, built on demand like any other.
+- **Marking days** (a later need, such as "a game on this day") asks the app about only the days of the months opened.
+
+The day-of-month and weekday-of-month pickers are not trees: "the 15th" and "the first Saturday" belong to no month, so each is one level of fixed items.
+
+### The UI chooses the presentation
+
+The nodes say what they are, never how to draw them: "my children form rows of 7", "I am a calendar", "my children are levels to drill into". Each user interface picks a presentation for that, by platform and room:
+
+- **A desktop or tablet** shows each level as a grid: the month's days in rows of 7, and zooming out and back in as the conventional picker does (opening the month's title shows the year's months as a 3×4 grid).
+- **A watch, or any narrow column,** shows the same tree as Miller columns (strvct's own column navigation): years, then months, then days, as short lists. No grid is drawn, and nothing in the model changes.
+- **Another UI** (a terminal, a voice UI, a native wheel picker) reads the same nodes and roles and draws them its own way.
+
+This is the hint rule applied: the grid hint and the role hint are requests the view may decline. `SvTilesView_grid` already declines one when it cannot honour it (in a horizontal row, or nested inline), and it falls back to the ordinary tiles; a narrow-width fallback, or a whole UI that never draws grids, is the same decision made by the view. The model must not ask how wide the screen is.
+
+## Design
+
+### 1. A fixed column count: `nodeChildrenGridColumnCount()`
+
+A new hint on `SvViewableNode`, read by `SvTilesView_grid`. It defaults to 0, which keeps today's "as many as fit". A positive number gives exactly that many columns of equal width (`repeat(n, 1fr)`), with `nodeChildrenTileWidth` as the narrowest a cell may get. The hint names a role (this collection has a fixed row length), not a calendar. Arrow-key navigation reads the row length from the computed columns already, so it needs no change.
+
+### 2. Options as a grid
+
+`SvOptionsNode` gets slots for its layout (`childrenLayout`, `childrenGridColumnCount`, `childrenTileWidth`) that it answers the hints with, so any options field, a calendar or not, can be shown as a grid by configuration. The item dictionary gains two optional keys, read by `SvOptionNode`:
+
+- **`isLabelOnly`**: a cell that cannot be picked (a weekday name above a month, a blank before the 1st). It is drawn plainly, and the arrow keys skip it. Check first whether an existing hint covers this (the tile's `isSelectable`); if not, the option node answers a new role-named hint (`nodeIsLabelOnly()`).
+- **`spansRow`**: a cell that fills the rest of its row ("Last day"), through a cell hint the grid reads. CSS needs both ends for that (`grid-column: 4 / -1`; an end of -1 alone just takes the last column), so the grid computes the start column from the cell's index and the column count, without measuring.
+
+And the node's accessibility role, from decision 2: a node hint, which the options node answers from a slot (`"grid"` for the calendar pickers).
+
+### 3. The day of the month: `SvDayOfMonthField`
+
+An options field with 32 fixed items (1 to 31, then "Last day" with `spansRow`), 7 columns and the grid role. It adds only what is specific to it:
+
+- the value's form (1–31, or -1) and its check;
+- the ordinal summary ("15th", "Last day");
+- the short-month note (`shortMonthNote`), set by the app, shown when 29, 30 or 31 is picked;
+- the slot type: `slot.setSlotType("DayOfMonth")` picks this field, as `Date` picks `SvDateField`.
+
+### 4. Next: the weekday of the month
+
+Groups often meet on a weekday of the month rather than a date: "the first Saturday", "the last Friday". This form must be supported; it follows the day-of-month picker rather than shipping with it.
+
+- **The value** is an ordinal and a weekday: 1 to 4 for the first to fourth, -1 for the last, and a weekday (Monday to Sunday). This is iCalendar's `BYDAY` with an ordinal (`1SA`, `-1FR`), again so a schedule exports unchanged.
+- **The picker** is two options fields, not the day grid: which (first, second, third, fourth, last: five cells in a row) and which weekday (seven cells in a row, in the locale's week order and with its names). Both are the shared options grid with different items.
+- **Its summary** reads "First Saturday", "Last Friday", translated.
+- **A monthly schedule chooses one form or the other.** Which form, and the switch between them, belong to the app's schedule; strvct supplies the two fields (`SvDayOfMonthField`, `SvWeekdayOfMonthField`) and their values.
+
+### 5. Later: a month grid for a full date
+
+`SvDateField`'s picker becomes the lazy tree above in place of today's fixed year → month → day lists: a window of years, then a year's months, then a month's days (a header row of weekday names and blanks, both `isLabelOnly`, then the days, with previous, next and today). Each level is an options grid where the UI draws grids, and a column of the Miller-column navigation where it does not.
+
+- **Locale.** The first day of the week comes from `Intl.Locale`'s week info where the platform has it (Monday or Sunday otherwise, by region). Month and weekday names come from `Intl.DateTimeFormat`. Neither is hard-coded.
+- **A date is not a moment.** `SvDateField` stores a timestamp of local midnight, so a date set in one time zone can read as the day before in another. A calendar date should be stored as `YYYY-MM-DD`, with no zone. The setter already accepts strings and timestamps, so an old stored timestamp can be read and re-saved as a calendar date. That change is retroactive for every stored date slot, and needs its own check of who stores dates before it is made.
+
+### 6. A hook for other calendars
+
+The items come from questions about the calendar: how many days a month has, how long a week is, what the names are. If those go through a small calendar protocol, with the Gregorian calendar via `Intl` as the only implementation, an app with a different calendar (an invented world's, say: 30-day months, ten-day weeks, festival days between months) gets correct grids without a view change. Plan the protocol's shape with step 5, and do not build a second calendar until an app needs one.
+
+## Out of scope
+
+Events calendars (week and day views, timed events, overlaps, dragging), date ranges, times and time zones, and editing recurrence rules. The app that schedules owns the rule. strvct supplies the parts of it a person picks.
+
+## Steps
+
+1. **`nodeChildrenGridColumnCount()`** in `SvViewableNode` and `SvTilesView_grid`, with a headless check that the hint is read and a look in the browser at 7 columns in a narrow and a wide column.
+2. **Options as a grid**: the layout slots on `SvOptionsNode`, `isLabelOnly` and `spansRow` items, the role hint, and the pick changing in place instead of rebuilding. A headless test: an options grid keeps its cells across a pick and rebuilds them when its items change.
+3. **`SvDayOfMonthField`**, the `DayOfMonth` slot type, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
+4. **`SvWeekdayOfMonthField`**, the `WeekdayOfMonth` slot type and its summary, with the same kind of headless test.
+5. **The date tree for `SvDateField`**: the years window, year, month and day levels computed lazily, shown as grids with zooming where there is room and as Miller columns where there is not (check on a narrow viewport), locale week start. Then, as its own decision, storing dates as calendar dates.
+6. **The calendar protocol**, Gregorian only, when step 5 is done.
+
+## Decisions (Steve, 2026-12-09)
+
+1. **The weekday of the month** ("the first Saturday") is wanted and must be supported, as the step after the day-of-month picker rather than with it (design 4).
+2. **The grid role comes from a node hint.** The wrapping grid stays `role="list"` by default; a node that is a calendar says so through its own accessibility-role hint, and screen readers then announce it by row and column (`role="grid"`). The column count stays purely about layout, so a seven-column keypad is still a list.
+3. **"Last day" is a cell after the 31st**, filling the rest of its row, so it is chosen like any day and reached with the arrow keys. Filling the row needs the cell to span from its own column to the end of the row (`grid-column: <start> / -1`, the start computed from its index): a cell hint read by the grid, named for the role.
+
+## Design history
+
+- **2026-12-09, proposed** (Steve, Claude). Prompted by a wish for a conventional calendar tile view to inspect and pick dates. The first use is the day of the month for a monthly event. Proposed: build on the existing wrapping grid with a fixed column count rather than a calendar view class; a day-of-month value in iCalendar's form; keep events calendars out of scope; and leave a calendar-system hook for later.
+- **2026-12-09, questions settled** (Steve): the weekday-of-month form later but definitely supported; the grid role from a node hint, not from the column count; "Last day" as a cell after the 31st.
+- **2026-12-09, shared core** (Steve, Claude): to share as much code as possible across uses, every picker is an options node (`SvOptionsNode`) laid out as a grid: temporary cells built from items, the picked value the only stored state, positioned pickers (a month, a year, a block of years) computing their items from a position, and zooming between them. Replaces the separate day-of-month node classes proposed first.
+- **2026-12-09, the UI chooses** (Steve): the presentation may differ by UI; a watch may want Miller columns instead of a grid. So a full date is modeled as a lazy tree of levels (years window, year, month, day) rather than one picker with a position, the nodes give roles only, and each UI draws grids, columns or its own picker from the same nodes.
 
 
 ---
@@ -8438,6 +8593,90 @@ If a promise-wrapped slot is also stored (`setShouldStoreSlot(true)`), the persi
 - How should promise-wrapped slots interact with JSON serialization — should derived values be excluded from `serializeToJson()` by default?
 - Could the dependency system be extended to handle multiple dependencies or dependency chains?
 - When the setter assigns a value while a computation is running, the computation's result replaces it. Should the assigned value win instead?
+
+
+---
+
+<!-- Page: docs/Plans/Records Server -->
+Source: /docs/Plans/Records%20Server/
+
+# Records Server
+
+A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
+
+**Status:** agreed 2026-12-01, not started. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+
+## Why
+
+`SvCloudRecordStore` syncs an object pool as records through a small server protocol (`records-open`, `records-changes`, `records-children`, `records-roots`, `records-scope-roots`, `records-commit`, `records-limits`). strvct defines the protocol and the client, but no server. undreamedof.ai has one, as Firebase Cloud Functions over Cloud Spanner (Firestore locally), and it lives in that app. So today the records path cannot be used by anyone else without writing a server from scratch, and nothing outside the app checks that a server is correct.
+
+## What exists (checked 2026-12-01, in undreamedof.ai)
+
+- **The client:** `SvCloudRecordStore` reaches its server through a `backend` that answers `callFunction(name, args)`. The app supplies that backend.
+- **The server:** `records.js` (70 lines) picks a backing; `recordsShared.js` (240) holds the checks on what a client may send and the authorization; `recordsSpanner.js` (514) and `recordsFirestore.js` (523) are the two backings; `_blobHashes.js` (44) finds the blob hashes in a payload for `BlobRefs`.
+- **A contract test:** `recordsContract.test.js` (283) runs the same checks against both backings. It is the nearest thing to a definition of a correct server.
+- **What is app-specific in the Spanner backing:** authorization reads scope memberships from Firestore; the caller's id comes from Firebase Auth; timestamps are Firestore `Timestamp`s; the project id comes from Firebase. The rest (pools with a version, rows interleaved under their pool, one transaction per commit, `BlobRefs` for blob GC) is general.
+
+## Shape
+
+A top-level `server/` folder in strvct, Node only, not loaded through `_imports.json`, with its own dependencies:
+
+```
+server/records/
+  core/          the routes, the checks on what a client may send, the commit protocol
+                 (version compare, writes, deletes, receipt), blob references
+  storage/       one adapter per database: sqlite first, spanner second
+  auth/          the authorization plug-in, with a dev authorizer (one local user)
+  http/          a plain HTTP JSON server: POST /records/<route>
+  conformance/   the protocol's test suite, run against any adapter
+```
+
+Two plug-ins keep the core general:
+
+- **Storage adapter:** open a pool, read changes since a version, read children and root rows, and commit inside one transaction (read the version, compare, write rows and blob references, bump the version, write the receipt).
+- **Authorizer:** who the caller is, whether they may read or write a scope, and which scope a new pool belongs to. undreamedof.ai's Firestore-scope authorizer stays in the app.
+
+And one client piece in strvct's library: an HTTP backend that answers `callFunction(name, args)` by posting to the server, so `SvCloudRecordStore` works against it unchanged.
+
+**First backing: SQLite.** Cheap and local, so anyone can run a strvct app with cloud records on a laptop. Node's built-in `node:sqlite` avoids a native dependency if its Node version is acceptable (open question). **Second: Spanner**, mostly extracted from undreamedof.ai's, after which the app's functions use the shared core with its own authorizer: one implementation, not an example that drifts from production. Postgres is a likely third, not planned.
+
+## Protocol versioning
+
+- A `records-info` route returns `{ protocolVersion, features, limits }`, absorbing `records-limits` (kept as an alias until the app's server and client have both moved).
+- `protocolVersion` is a major number. Adding a field or a route does not bump it; removing or changing the meaning of one does. A client refuses a server whose major version it does not know, with an error that says so.
+- `features` names optional parts (`"watch"`, below), so a client knows what it may use without trying it.
+- The protocol is written up as a page in Persistence (routes, shapes, errors, limits, versioning), and the conformance suite is its executable form.
+
+## Live updates
+
+Today a guest learns of a commit from the host's `poolVersion` notice on undreamedof.ai's own bus, or by pulling `records-changes` after a gap (`SvObjectPool_replica`). A standalone server needs its own way to tell clients. Proposed:
+
+- **Notices carry versions, not rows.** A notice says only "pool P is now at version V". A client holding an older version pulls `records-changes` since its version, which already handles gaps and `reloadRequired`. Authorization then stays in one place (the read), notices are small, and a lost or repeated notice does no harm.
+- **The server offers `records-watch`** (feature `"watch"`): a client names the pools it holds, the server checks it may read each, and streams `{ poolId, version }` as commits land. Server-Sent Events as the reference transport: one-way is all it needs, it is plain HTTP through proxies, and it reconnects on its own. On every reconnect the client pulls since its version for each watched pool, so a gap heals without the server remembering anything.
+- **Inside the server, a notifier plug-in** publishes each commit: in-process for one server (the SQLite example); a database's own feed for several (Postgres `LISTEN`/`NOTIFY`, Spanner change streams).
+- **On the client, a pool-version source protocol** with three implementations: polling `records-changes` (the fallback, with backoff), the server's watch, and one the app supplies. undreamedof.ai keeps its bus as the source and changes nothing: its notices can also carry rows inline for speed, which the protocol does not need to require.
+
+## Steps
+
+1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server.
+2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes.
+4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
+5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
+6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
+
+## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)
+
+- **Node version: 22**, the version undreamedof.ai's functions already run (`"engines": { "node": "22" }`). `node:sqlite` works there (checked on 22.23: `DatabaseSync` loads, with an "experimental" warning). Use it and accept the warning; the SQLite adapter is small, so moving to `better-sqlite3` is cheap if the built-in API changes.
+- **Authorizers: two ship.** A dev authorizer: one local user, and it refuses connections that are not from loopback, so it cannot be exposed by accident. A token authorizer: verifies a JWT on each request (a shared secret, or a JWKS url), takes the user id from `sub`, and reads scope memberships (scope, user, role) from a table in the server's own database. Firebase ID tokens are JWTs with a JWKS url, so the same authorizer can check them.
+- **Scopes stay in the protocol.** `scopeId`, the owner and placement are how strvct organizes pools (`records-scope-roots`, folders by placement), so they are general. Who belongs to a scope, and with which role, is the authorizer's business, not the protocol's.
+- **Repo only at first.** Publish as an npm package once the protocol is at version 1 and the conformance suite passes on two adapters (SQLite and Spanner).
+- **Blobs need a reference server too,** or the example cannot run a real app: a record names blob hashes that the client must fetch. A minimal content-addressed route set (has, get and put by hash) on files on disk, under the same authorizer; blob GC uses the core's `BlobRefs`. It is step 5 below, after watch, so the records path is proven first.
+
+## Design history
+
+- **2026-12-01, proposed** (Steve, Claude): prompted by the question whether strvct uses Spanner. It does not; undreamedof.ai's server does, behind the protocol. Agreed: a local backing first, Spanner second, a separate top-level server folder, a versioned protocol. Proposed here: version notices and a pull, a watch route over SSE, and a client-side source protocol that lets an app keep its own bus.
+- **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
 
 
 ---
