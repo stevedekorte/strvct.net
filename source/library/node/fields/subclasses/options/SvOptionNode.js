@@ -182,6 +182,10 @@
             // a read-only subtree. See docs/Plans/Editability Cascade.
             return this;
         }
+        const options = this.optionsNode();
+        if (this.isPicked() && options && !options.allowsNoPick()) {
+            return this; // the one pick of a picker that cannot be empty stays picked
+        }
         this.setIsPicked(!this.isPicked());
         return this;
     }

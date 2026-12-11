@@ -116,6 +116,8 @@ async function main () {
     check(field.subnodes().length === 32 && field.subnodes().every((c, i) => c === cells[i]), "still the same objects: nothing was rebuilt");
     cells[31].toggle();
     check(event.dayOfMonth() === -1, "picking \"Last day\" writes -1");
+    cells[31].toggle();
+    check(event.dayOfMonth() === -1 && cells[31].isPicked(), "picking it again keeps it: the slot cannot be empty (was: null, replaced by the slot's 15)");
 
     console.log("\nThe summary");
     const ordinals = { 1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 11: "11th", 12: "12th", 13: "13th", 21: "21st", 22: "22nd", 23: "23rd", 31: "31st" };
@@ -154,6 +156,8 @@ async function main () {
     check(label.isPicked() === false && holder.pick() === null, "a label cannot be picked");
     one.toggle();
     check(holder.pick() === 1 && label.isPicked() === false, "an ordinary option still can");
+    one.toggle();
+    check(holder.pick() === null && one.isPicked() === false, "and a nullable slot's pick can be cleared by picking it again");
 
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);

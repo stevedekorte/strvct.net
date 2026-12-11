@@ -206,6 +206,23 @@
     }
 
     /**
+     * @description Whether every option may be unpicked, leaving no pick:
+     * always with multiple picks; with one, only if the slot it sets accepts
+     * null. Otherwise clicking the picked option would write null, which the
+     * slot replaces with its initial value (a second click on the 22nd chose
+     * the 15th). A target that is a method, not a slot, decides itself.
+     * @returns {Boolean}
+     * @category Picks
+     */
+    allowsNoPick () {
+        if (this.allowsMultiplePicks()) {
+            return true;
+        }
+        const slot = this.targetSlot();
+        return slot ? slot.allowsNullValue() : true;
+    }
+
+    /**
      * @description Gets the title of the options node.
      * @returns {string} The key of the options node.
      */
