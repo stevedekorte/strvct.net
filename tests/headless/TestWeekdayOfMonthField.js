@@ -112,7 +112,7 @@ async function main () {
     console.log("\nAn unset value");
     event.setWeekdayOfMonth(null);
     field.syncFromTarget();
-    check(field.subtitle() === "No Selection" && picked(which) === "" && picked(weekday) === "", "null: no picks, \"No Selection\"");
+    check(field.subtitle() === "No selection" && picked(which) === "" && picked(weekday) === "", "null: no picks, \"No selection\"");
     weekdayCells[5].toggle();
     check(event.weekdayOfMonth() === "1SA", "picking a weekday first takes the first ordinal: 1SA");
     event.setWeekdayOfMonth(null);

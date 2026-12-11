@@ -105,8 +105,8 @@
     /**
      * @description Places the cells that fill the rest of their row. Runs
      * after the tiles are synced; only in a grid with a fixed row length,
-     * since a cell's column is then known from its index without measuring.
-     * Writes are same-value skipped.
+     * since every cell's column is then known from the cells before it
+     * without measuring. Writes are same-value skipped.
      * @returns {SvTilesView_grid}
      * @category Grid
      */
@@ -115,29 +115,79 @@
         if (count === 0) {
             return this;
         }
+        const spansList = this.gridSpansList();
+        const places = this.gridPlacementsFor(spansList, count);
         this.tiles().forEach((tile, index) => {
-            const node = tile.node();
-            const spans = !!(node && node.nodeSpansGridRow());
-            tile.setCssProperty("grid-column", this.gridCellColumnFor(index, count, spans));
+            tile.setCssProperty("grid-column", this.gridCellColumnFor(places[index].col, count, spansList[index]));
         });
         return this;
+    }
+
+    /**
+     * @description For each tile, whether it fills the rest of its row: only
+     * where the row length is fixed (elsewhere no cell spans).
+     * @returns {Array<Boolean>}
+     * @category Grid
+     */
+    gridSpansList () {
+        if (this.gridColumnCountHint() === 0) {
+            return this.tiles().map(() => false);
+        }
+        return this.tiles().map(tile => {
+            const node = tile.node();
+            return !!(node && node.nodeSpansGridRow());
+        });
+    }
+
+    /**
+     * @description Where each cell sits, in reading order: its row, its
+     * first column and its last. A cell that spans runs to the row's end,
+     * so the next cell starts a new row; its index alone does not say where
+     * it is.
+     * @param {Array<Boolean>} spansList - per cell, whether it spans
+     * @param {Number} count - cells per row
+     * @returns {Array<Object>} { row, col, lastCol } per cell
+     * @category Grid
+     */
+    gridPlacementsFor (spansList, count) {
+        let row = 0;
+        let col = 0;
+        return spansList.map(spans => {
+            const place = { row: row, col: col, lastCol: spans ? count - 1 : col };
+            col = place.lastCol + 1;
+            if (col >= count) {
+                row++;
+                col = 0;
+            }
+            return place;
+        });
+    }
+
+    /**
+     * @description Where each cell sits now (gridPlacementsFor). Measures
+     * the column count, so call it only in a key handler, before writing.
+     * @returns {Array<Object>}
+     * @category Grid
+     */
+    gridPlacements () {
+        return this.gridPlacementsFor(this.gridSpansList(), this.gridColumnCount());
     }
 
     /**
      * @description The grid-column of a cell: from its own column to the
      * row's end if it spans, else null (placed by the grid). CSS needs both
      * ends: an end of -1 alone just takes the last column.
-     * @param {Number} index - the cell's index among the tiles
+     * @param {Number} col - the cell's column, from 0
      * @param {Number} count - cells per row
      * @param {Boolean} spans - whether it fills the rest of its row
      * @returns {String|null}
      * @category Grid
      */
-    gridCellColumnFor (index, count, spans) {
+    gridCellColumnFor (col, count, spans) {
         if (!spans || !(count > 0)) {
             return null;
         }
-        return ((index % count) + 1) + " / -1";
+        return (col + 1) + " / -1";
     }
 
     /**
@@ -213,10 +263,13 @@
             .SvGridTiles > [role="option"] > .TileContentView > :nth-child(2) {
                 align-items: center !important;
             }
+            /* the title view sets text-align, min-width and a right padding
+               inline; all three pull a short label left of the cell's center */
             .SvGridTiles > [role="option"] > .TileContentView > :nth-child(2) > * {
                 padding-left: 0 !important;
                 padding-right: 0 !important;
-                text-align: center;
+                min-width: 0 !important;
+                text-align: center !important;
             }
             .SvGridTiles > [role="option"] > .TileContentView > :nth-child(3) {
                 display: none !important;
@@ -259,15 +312,14 @@
     }
 
     /**
-     * @description Selects the tile a number of cells away, if there is
-     * one and it is not a label, and shows it.
-     * @param {Number} offset - cells forward (positive) or back (negative)
+     * @description Selects the tile at an index, if there is one and it is
+     * not a label, and shows it.
+     * @param {Number} index
      * @returns {Boolean} whether a tile was selected
      * @category Grid
      */
-    selectGridTileByOffset (offset) {
-        const index = this.selectedTileIndex() + offset;
-        if (this.selectedTileIndex() === -1 || index < 0 || index >= this.tiles().length) {
+    selectGridTileAt (index) {
+        if (index < 0 || index >= this.tiles().length) {
             return false;
         }
         if (this.isLabelOnlyTileAt(index)) {
@@ -279,7 +331,33 @@
     }
 
     /**
-     * @description Up or down a row.
+     * @description Selects the tile a number of cells away in reading order.
+     * @param {Number} offset - cells forward (positive) or back (negative)
+     * @returns {Boolean} whether a tile was selected
+     * @category Grid
+     */
+    selectGridTileByOffset (offset) {
+        if (this.selectedTileIndex() === -1) {
+            return false;
+        }
+        return this.selectGridTileAt(this.selectedTileIndex() + offset);
+    }
+
+    /**
+     * @description The cell on a row that covers a column, or -1 (no such
+     * row, or the row ends before that column).
+     * @param {Array<Object>} places - from gridPlacements
+     * @param {Number} row
+     * @param {Number} col
+     * @returns {Number}
+     * @category Grid
+     */
+    gridIndexAt (places, row, col) {
+        return places.findIndex(place => place.row === row && place.col <= col && col <= place.lastCol);
+    }
+
+    /**
+     * @description Up or down a row, to the cell covering the same column.
      * @param {Number} rows - 1 for down, -1 for up
      * @returns {SvTilesView_grid}
      * @category Grid
@@ -289,7 +367,9 @@
             this.selectNextTile(); // nothing selected: the first cell
             return this;
         }
-        this.selectGridTileByOffset(rows * this.gridColumnCount());
+        const places = this.gridPlacements();
+        const here = places[this.selectedTileIndex()];
+        this.selectGridTileAt(this.gridIndexAt(places, here.row + rows, here.col));
         return this;
     }
 
@@ -300,7 +380,7 @@
      */
     moveGridLeft () {
         const index = this.selectedTileIndex();
-        if (index <= 0 || index % this.gridColumnCount() === 0) {
+        if (index <= 0 || this.gridPlacements()[index].col === 0) {
             this.moveLeft();
             return this;
         }
@@ -316,8 +396,13 @@
      */
     moveGridRight () {
         const index = this.selectedTileIndex();
-        const isRowEnd = (index + 1) % this.gridColumnCount() === 0 || index === this.tiles().length - 1;
-        if (index === -1 || isRowEnd || !this.selectGridTileByOffset(1)) {
+        if (index === -1 || index === this.tiles().length - 1) {
+            this.moveRight();
+            return this;
+        }
+        const place = this.gridPlacements()[index];
+        const isRowEnd = place.lastCol >= this.gridColumnCount() - 1;
+        if (isRowEnd || !this.selectGridTileByOffset(1)) {
             this.moveRight();
         }
         return this;

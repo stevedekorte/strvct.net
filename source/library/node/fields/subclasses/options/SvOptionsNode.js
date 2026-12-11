@@ -206,20 +206,44 @@
     }
 
     /**
-     * @description Whether every option may be unpicked, leaving no pick:
-     * always with multiple picks; with one, only if the slot it sets accepts
-     * null. Otherwise clicking the picked option would write null, which the
-     * slot replaces with its initial value (a second click on the 22nd chose
-     * the 15th). A target that is a method, not a slot, decides itself.
+     * @description Whether the picker offers "No selection": with a single
+     * pick, when the slot it sets accepts null and the items have no null
+     * value of their own. A second click on the pick never clears it (that
+     * gesture was invisible), so clearing is this visible option instead.
      * @returns {Boolean}
      * @category Picks
      */
-    allowsNoPick () {
+    offersNoSelection () {
         if (this.allowsMultiplePicks()) {
-            return true;
+            return false;
         }
         const slot = this.targetSlot();
-        return slot ? slot.allowsNullValue() : true;
+        if (!slot || !slot.allowsNullValue()) {
+            return false;
+        }
+        const items = this.computedValidItems() || [];
+        return !items.some(item => this.itemForValue(item).value === null);
+    }
+
+    /**
+     * @description The "No selection" option: null, filling the rest of its
+     * row in a grid.
+     * @returns {Object}
+     * @category Picks
+     */
+    noSelectionItem () {
+        return { label: "No selection", subtitle: null, value: null, spansGridRow: true };
+    }
+
+    /**
+     * @description The items shown as options: the valid items, then "No
+     * selection" when the picker offers it.
+     * @returns {Array}
+     * @category Picks
+     */
+    shownItems () {
+        const items = this.computedValidItems();
+        return this.offersNoSelection() ? items.concat([this.noSelectionItem()]) : items;
     }
 
     /**
@@ -289,7 +313,7 @@
         */
         const pickedItems = this.pickedItems();
         if (pickedItems.length === 0) {
-            return "No Selection";
+            return "No selection";
         }
 
         return pickedItems.map(item => item.label).join("\n");
@@ -819,8 +843,8 @@
             this.removeAllSubnodes();
             const validItems = this.computedValidItems();
 
-            // setup the subnodes
-            validItems.forEach(v => {
+            // setup the subnodes (the valid items and, if offered, "No selection")
+            this.shownItems().forEach(v => {
                 const item = this.itemForValue(v);
                 const newNode = this.addOptionNodeForDict(item);
                 newNode.setCanDelete(false);

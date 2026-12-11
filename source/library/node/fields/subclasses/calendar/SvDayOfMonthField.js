@@ -134,7 +134,7 @@
         const v = this.value();
         const summary = SvDayOfMonthField.summaryForValue(v);
         if (summary === null) {
-            return "No Selection";
+            return "No selection";
         }
         const note = this.shortMonthNote();
         return (note && v >= 29) ? summary + "\n" + note : summary;

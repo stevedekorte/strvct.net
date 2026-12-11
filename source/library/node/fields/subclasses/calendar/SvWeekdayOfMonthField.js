@@ -370,7 +370,7 @@
      * @category Summary
      */
     subtitle () {
-        return SvWeekdayOfMonthField.summaryForValue(this.value()) || "No Selection";
+        return SvWeekdayOfMonthField.summaryForValue(this.value()) || "No selection";
     }
 
     /**

@@ -149,7 +149,7 @@ async function main () {
     opt.setValueMethod("pick");
     opt.setupSubnodes();
     const [label, one] = opt.subnodes();
-    check(opt.subnodes().length === 3 && label.nodeIsLabelOnly() === true && one.nodeIsLabelOnly() === false, "a label item becomes a label-only option");
+    check(label.nodeIsLabelOnly() === true && one.nodeIsLabelOnly() === false, "a label item becomes a label-only option");
     check(opt.computedValidValues().join() === "1,2", "a label is not a valid value");
     check(opt.defaultValue() === 1, "nor the default");
     label.toggle();
@@ -157,7 +157,17 @@ async function main () {
     one.toggle();
     check(holder.pick() === 1 && label.isPicked() === false, "an ordinary option still can");
     one.toggle();
-    check(holder.pick() === null && one.isPicked() === false, "and a nullable slot's pick can be cleared by picking it again");
+    check(holder.pick() === 1 && one.isPicked() === true, "a second click keeps the pick: it never clears a single pick");
+
+    console.log("\n\"No selection\" when the slot can be empty");
+    const none = opt.subnodes()[3];
+    check(opt.subnodes().length === 4 && none.title() === "No selection" && none.value() === null, "a nullable slot's picker ends with \"No selection\", valued null");
+    check(none.nodeSpansGridRow() === true, "which fills the rest of its row in a grid");
+    none.toggle();
+    check(holder.pick() === null && none.isPicked() === true && one.isPicked() === false, "picking it clears the slot, and it shows as the pick");
+    one.toggle();
+    check(holder.pick() === 1 && none.isPicked() === false, "picking a value again unpicks it");
+    check(field.subnodes().every(c => c.value() !== null), "a slot that cannot be empty has no \"No selection\" (the day of month)");
 
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);

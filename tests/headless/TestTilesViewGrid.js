@@ -61,7 +61,7 @@ function nodeStub (layout, cellWidth) {
 }
 
 /** A grid of `count` tiles, `columns` to a row, with `selected` selected; `labels` are the indexes of label cells. */
-function gridStub (count, columns, selected, labels = []) {
+function gridStub (count, columns, selected, labels = [], spanning = []) {
     const p = proto();
     const g = {
         selected: selected,
@@ -77,10 +77,11 @@ function gridStub (count, columns, selected, labels = []) {
         },
         gridColumnCount: () => columns,
         isLabelOnlyTileAt: (i) => labels.includes(i),
+        gridSpansList: () => Array.from({ length: count }, (_, i) => spanning.includes(i)),
         moveLeft: () => g.moved.push("left"),
         moveRight: () => g.moved.push("right")
     };
-    ["selectGridTileByOffset", "moveGridRows", "moveGridLeft", "moveGridRight"].forEach(name => {
+    ["selectGridTileAt", "selectGridTileByOffset", "gridIndexAt", "gridPlacements", "gridPlacementsFor", "moveGridRows", "moveGridLeft", "moveGridRight"].forEach(name => {
         g[name] = p[name].bind(g);
     });
     return g;
@@ -144,10 +145,30 @@ async function main () {
     const hint = (n) => p.gridColumnCountHint.call({ node: () => ({ nodeChildrenGridColumnCount: () => n }) });
     check(hint(7) === 7, "a node's nodeChildrenGridColumnCount fixes the row length");
     check(hint(0) === 0 && hint(-3) === 0 && hint("7") === 0, "0, a negative or a non-number means as many as fit");
-    check(p.gridCellColumnFor(31, 7, true) === "4 / -1", "the 32nd cell of a 7-column grid fills from the 4th column to the row's end");
-    check(p.gridCellColumnFor(28, 7, true) === "1 / -1", "a spanning cell that starts a row fills the whole row");
-    check(p.gridCellColumnFor(31, 7, false) === null, "a cell that does not span is placed by the grid");
-    check(p.gridCellColumnFor(31, 0, true) === null, "and nothing spans where the row length is not fixed");
+    check(p.gridCellColumnFor(3, 7, true) === "4 / -1", "a spanning cell in the 4th column fills from there to the row's end");
+    check(p.gridCellColumnFor(0, 7, true) === "1 / -1", "a spanning cell that starts a row fills the whole row");
+    check(p.gridCellColumnFor(3, 7, false) === null, "a cell that does not span is placed by the grid");
+    check(p.gridCellColumnFor(3, 0, true) === null, "and nothing spans where the row length is not fixed");
+
+    console.log("\nCells after a spanning cell (the days, \"Last day\", \"No selection\")");
+    const spans = Array.from({ length: 33 }, (_, i) => i >= 31);
+    const places = p.gridPlacementsFor(spans, 7);
+    check(places[31].row === 4 && places[31].col === 3 && places[31].lastCol === 6, "\"Last day\" fills the 5th row from the 4th column");
+    check(places[32].row === 5 && places[32].col === 0 && places[32].lastCol === 6, "the cell after it starts the next row, and fills it");
+    check(p.gridCellColumnFor(places[32].col, 7, true) === "1 / -1", "so it is placed from the 1st column, not the 5th (its index alone said the 5th)");
+    g = gridStub(33, 7, 27, [], [31, 32]);
+    g.moveGridRows(1);
+    check(g.selected === 31, "down from the 28th lands on \"Last day\", which covers its column");
+    g.moveGridRows(1);
+    check(g.selected === 32, "down again, on the cell below it");
+    g.moveGridRows(-1);
+    check(g.selected === 28, "up from it, to the cell above its first column (the 29th)");
+    g = gridStub(33, 7, 32, [], [31, 32]);
+    g.moveGridLeft();
+    check(g.selected === 32 && g.moved[0] === "left", "left from the start of its row goes back a column");
+    g = gridStub(33, 7, 31, [], [31, 32]);
+    g.moveGridRight();
+    check(g.selected === 31 && g.moved[0] === "right", "right from \"Last day\" (its row's end) goes into the opened column");
 
     console.log("\nLabel cells are not stops (7 to a row, the first 9 are labels)");
     const labels = [0, 1, 2, 3, 4, 5, 6, 7, 8];
