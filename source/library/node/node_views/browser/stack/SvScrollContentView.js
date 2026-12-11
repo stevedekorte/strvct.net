@@ -16,15 +16,6 @@
      * @category Initialization
      */
     initPrototypeSlots () {
-        /**
-         * @member {SvObservation} ownMessageObservation - Observation of the
-         * node's didSendOwnMessage notes (a chat's local user sent a message).
-         * @category Notification
-         */
-        {
-            const slot = this.newSlot("ownMessageObservation", null);
-            slot.setSlotType("SvObservation");
-        }
     }
 
     /**
@@ -34,7 +25,6 @@
      */
     prepareToRetire () {
         super.prepareToRetire();
-        this.stopWatchingOwnMessages();
         return this;
     }
 
@@ -68,7 +58,7 @@
 
     /**
      * Set the node for this view: a chat opens at its bottom, and its local
-     * user's sends are watched.
+     * user's sends reach didSendOwnMessage.
      * @param {Object} aNode - The node to set.
      * @returns {SvScrollContentView} The current instance.
      * @category Node Management
@@ -77,7 +67,6 @@
         const didChange = this.node() !== aNode;
         super.setNode(aNode);
         if (didChange) {
-            this.stopWatchingOwnMessages();
             if (aNode && this.isChatNode(aNode)) {
                 this.didOpenChat(aNode);
             }
@@ -103,21 +92,12 @@
             SvScrollTrace.shared().noteLanding(aNode);
             scrollView.chatScroller().didOpen();
         }
-        this.setOwnMessageObservation(this.watchForNoteFrom("didSendOwnMessage", aNode));
-        return this;
-    }
-
-    stopWatchingOwnMessages () {
-        const obs = this.ownMessageObservation();
-        if (obs) {
-            obs.stopWatching();
-            this.setOwnMessageObservation(null);
-        }
         return this;
     }
 
     /**
-     * Handles the didSendOwnMessage note: the scroller puts that message's
+     * Handles the didSendOwnMessage note (delivered by this node view's own
+     * observation of its node, like every note it sends): the scroller puts that message's
      * tile at the top. Deferred a turn: the note is posted before the views
      * sync, so the tile may not exist yet.
      * @param {SvNotification} aNote - Its info is the sent message.

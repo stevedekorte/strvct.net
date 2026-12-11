@@ -72,6 +72,11 @@
             slot.setAllowsNullValue(true);
         }
         {
+            const slot = this.newSlot("anchorTop", null); // its top in the content, as last measured: outlives its tile
+            slot.setSlotType("Number");
+            slot.setAllowsNullValue(true);
+        }
+        {
             const slot = this.newSlot("lastWritten", null); // the scrollTop the browser applied after our last write
             slot.setSlotType("Number");
             slot.setAllowsNullValue(true);
@@ -262,6 +267,7 @@
         }
         this.stopSpring("open");
         this.setAnchorElement(null);
+        this.setAnchorTop(null);
         this.setSpacerTo(0);
         this.setHold(null);
         this.changeMode("following", "open");
@@ -283,6 +289,7 @@
         }
         this.setLandingUntil(0);
         this.setAnchorElement(tileElement);
+        this.setAnchorTop(null);
         this.changeMode("following", "send");
         this.trace().record("send", {});
         this.onLayoutChanged("send"); // sizes the spacer first
@@ -352,8 +359,28 @@
         const e = this.element();
         const g = { top: e.scrollTop, client: e.clientHeight, height: e.scrollHeight, viewTop: e.getBoundingClientRect().top };
         g.holdTop = this.contentTopOf(this.hold() ? this.hold().element : null, g);
-        g.anchorTop = this.contentTopOf(this.anchorElement(), g);
+        g.anchorTop = this.measuredAnchorTop(g);
         return g;
+    }
+
+    /**
+     * @description Your sent message's top in the content. Remembered, so a
+     * tile that is replaced (a guest's local copy of the message, swapped for
+     * the host's saved one) or hidden does not lose it: the spacer must keep
+     * draining, or the room it made stays as a gap at the bottom.
+     * @param {Object} g - measure()'s first numbers
+     * @returns {Number|null}
+     * @category Measuring
+     */
+    measuredAnchorTop (g) {
+        const top = this.contentTopOf(this.anchorElement(), g);
+        if (top !== null) {
+            this.setAnchorTop(top);
+        } else if (this.anchorElement() && this.anchorTop() !== null) {
+            this.trace().record("anchor", { lost: true, top: Math.round(this.anchorTop()) });
+            this.setAnchorElement(null); // gone: its last top stands in
+        }
+        return this.anchorTop();
     }
 
     /**
@@ -427,6 +454,9 @@
         if (this.spring()) {
             this.spring().position += shift + clamp;
         }
+        if (shift && !this.anchorElement() && this.anchorTop() !== null) {
+            this.setAnchorTop(this.anchorTop() + shift); // content changed above: no live tile measures it now
+        }
         const applied = Math.abs(top - g.top) >= 1 ? this.write(top, this.isLanding() ? "land" : "compensate:" + (clamp ? "clamp" : reason)) : g.top;
         this.setHold(hold);
         this.setRest({ top: applied, height: height });
@@ -472,7 +502,7 @@
      * @category Layout
      */
     settle (g) {
-        if (this.isFollowingGrowth() && !this.spring() && this.bottomOf(g) - g.top >= 1) {
+        if (this.isFollowingGrowth() && !this.spring() && this.bottomOf(g) - g.top >= 2) { // not a sub-pixel rounding of the anchor
             this.springTo("bottom", "follow", g);
         }
         return this.updateContinueLink(g);

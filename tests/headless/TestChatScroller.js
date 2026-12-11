@@ -142,9 +142,9 @@ class FakeLayout {
         return null;
     }
 
-    addTile (h, index) {
+    newTile (h) {
         const layout = this;
-        const tile = {
+        return {
             h: h,
             isConnected: true,
             get offsetHeight () {
@@ -155,6 +155,10 @@ class FakeLayout {
                 return { top: top, bottom: top + this.h, height: this.h };
             }
         };
+    }
+
+    addTile (h, index) {
+        const tile = this.newTile(h);
         if (index === undefined) {
             this.tiles.push(tile);
         } else {
@@ -445,6 +449,89 @@ function writesIn (fn) {
         scroller.continueToLatest();
         runFrames(16);
         check(layout.top === layout.bottom() && !layout.linkShown, "continue to the latest: at the bottom, the link hides");
+    }
+
+    console.log("\na reply longer than the screen (Dean, dev, 2026-12-11)");
+    /** A send, then a reply revealed sentence by sentence; `swapAt` replaces your message's tile mid-reply. */
+    const revealLongReply = (layout, scroller, opts) => {
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const anchorTop = layout.tileTop(mine);
+        const reply = layout.addTile(30);
+        const seen = [];
+        for (let i = 1; i <= 50; i++) {
+            if (i === opts.swapAt) { // a guest's local copy swapped for the host's saved one: a new tile, same place
+                mine.isConnected = false;
+                layout.tiles.splice(layout.tiles.indexOf(mine), 1, layout.newTile(80));
+            }
+            reply.h = 30 + i * 26; // a line revealed
+            scroller.onLayoutChanged("resize");
+            runFrames(16);
+            seen.push({ top: layout.top, spacer: layout.spacerHeight(), gap: layout.bottom() - layout.top });
+        }
+        return { anchorTop, seen, reply };
+    };
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const { anchorTop, seen } = revealLongReply(layout, scroller, {});
+        const filled = seen.findIndex(x => x.spacer === 0);
+        check(seen.slice(0, filled).every(x => x.top === anchorTop), "while the reply fills the screen, nothing moves: your message stays at the top");
+        check(filled > 0 && seen.slice(filled).every(x => x.spacer === 0), "the spacer reaches 0 once the content reaches the bottom, and stays 0");
+        check(layout.top > anchorTop + 500 && layout.top === layout.bottom(), "then Following moves past your message, to the bottom of the revealed content (" + layout.top + " > " + anchorTop + ")");
+        check(layout.spacerHeight() === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "no gap: the bottom is the real end of the content");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        revealLongReply(layout, scroller, { swapAt: 3 });
+        check(layout.spacerHeight() === 0 && layout.top === layout.bottom(), "your message's tile replaced mid-reply (stand-in swapped for the saved copy): the spacer still drains to 0 and Following still reaches the bottom (spacer " + layout.spacerHeight() + ")");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const reply = layout.addTile(1200);
+        scroller.onLayoutChanged("resize");
+        runFrames(16, 5);
+        scroller.onWheelEvent({ deltaY: -60 });
+        layout.top -= 400;
+        scroller.onScrollEvent();
+        reply.h = 1500; // still revealing while the user reads
+        scroller.onLayoutChanged("resize");
+        scroller.onWheelEvent({ deltaY: 60 });
+        layout.element.scrollTop = 1e9; // the user scrolls all the way down
+        scroller.onScrollEvent();
+        check(scroller.mode() === "following" && layout.bottom() - layout.top === 0 && layout.spacerHeight() === 0, "a user scroll to the bottom during a reply lands at the real end (gap 0) and Following re-engages");
+        reply.h = 1800;
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        check(layout.top === layout.bottom(), "and Following then keeps the bottom in view");
+        scroller.onWheelEvent({ deltaY: -60 });
+        layout.top -= 300;
+        scroller.onScrollEvent();
+        scroller.onWheelEvent({ deltaY: 60 });
+        layout.element.scrollTop = 1e9;
+        scroller.onScrollEvent();
+        check(scroller.mode() === "following" && layout.bottom() - layout.top === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "after the reply, a scroll to the bottom lands at the real end too (gap 0), following again");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const anchorTop = layout.tileTop(mine);
+        const reply = layout.addTile(30);
+        const w = writesIn(() => {
+            for (let i = 1; i <= 50; i++) {
+                reply.h = 30 + i * 26;
+                scroller.onLayoutChanged("resize");
+                runFrames(16);
+            }
+        });
+        check(layout.top === anchorTop && w.length === 0, "narration off: the snap to the top, then no movement as the reply fills and passes the screen");
+        check(layout.spacerHeight() === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "and the spacer is gone once the content fills the screen (no gap below the reply)");
     }
 
     console.log("\nthe user wins");
