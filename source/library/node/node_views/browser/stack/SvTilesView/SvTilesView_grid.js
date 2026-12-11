@@ -286,6 +286,17 @@
                 background-color: var(--sv-selection-active-bg) !important;
                 color: var(--sv-text-selected, inherit) !important;
             }
+            /* the keyboard cursor is not a pick: a tile's selection would
+               fill it with the pick's color (two cells looked picked), so in
+               a grid of choices the cursor is a ring, shown only where it is
+               not on the pick */
+            .SvGridTiles > [role="option"] > .TileContentView {
+                background-color: transparent !important;
+            }
+            .SvGridTiles > [role="option"][aria-current="true"]:not([aria-selected="true"]) {
+                outline: 1px solid var(--sv-focus-ring-color, currentColor) !important;
+                outline-offset: -1px;
+            }
             /* a label among choices: no surface, muted, not pressable */
             .SvGridTiles > [data-label-only] {
                 background-color: transparent !important;
