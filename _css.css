@@ -567,6 +567,15 @@ html * {
     outline: none;
 }
 
+/* A column's tile list takes focus only to route the arrow keys (it keeps
+   a tab index, so Tab can still reach it); its tiles show where the cursor
+   is. Moving back a column with the left arrow focused the list and drew
+   the ring below around the whole column. */
+[data-routes-keys-to-tiles]:focus,
+[data-routes-keys-to-tiles]:focus-visible {
+    outline: none;
+}
+
 /* avoid outlines */
 
 /*

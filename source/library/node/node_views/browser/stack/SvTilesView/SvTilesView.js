@@ -103,6 +103,7 @@
         this.setIsDebugging(false);
         this.setIsRegisteredForKeyboard(true);
         this.setAcceptsFirstResponder(true);
+        this.setAttribute("data-routes-keys-to-tiles", ""); // its tiles show the cursor, not a focus ring on the list (_css.css)
 
         this.setUserSelect("none");
         this.addGestureRecognizer(SvPinchGestureRecognizer.clone()); // for pinch open to add tile
