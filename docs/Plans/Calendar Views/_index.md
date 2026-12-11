@@ -3,7 +3,7 @@ subtitle: Conventional calendar grids for picking a day, laid out by the generic
 ---
 # Calendar Views
 
-**Status:** steps 1 to 3 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`); step 4 (the weekday of the month) is next. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
+**Status:** steps 1 to 4 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`, `SvWeekdayOfMonthField`); step 5 (the date tree) is next and needs its own go. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
 
 ![A mock-up of the pickers: the day of the month, the weekday of the month, and a full date drawn as a grid on a desktop and as drill-in lists on a watch](mockup.png)
 
@@ -105,7 +105,7 @@ An options field with 32 fixed items (1 to 31, then "Last day" with `spansRow`),
 - the short-month note (`shortMonthNote`), set by the app, shown as a second line of the field's summary when 29, 30 or 31 is picked;
 - how a slot opts in: `slot.setFieldInspectorClassName("SvDayOfMonthField")`, with the slot's type left as `"Number"`. (A slot type of "DayOfMonth" was planned, but a slot's type also validates its values, and a number is not a "DayOfMonth".)
 
-### 4. Next: the weekday of the month
+### 4. The weekday of the month: `SvWeekdayOfMonthField`
 
 Groups often meet on a weekday of the month rather than a date: "the first Saturday", "the last Friday". This form must be supported; it follows the day-of-month picker rather than shipping with it.
 
@@ -113,6 +113,14 @@ Groups often meet on a weekday of the month rather than a date: "the first Satur
 - **The picker** is two options fields, not the day grid: which (first, second, third, fourth, last: five cells in a row) and which weekday (seven cells in a row, in the locale's week order and with its names). Both are the shared options grid with different items.
 - **Its summary** reads "First Saturday", "Last Friday", translated.
 - **A monthly schedule chooses one form or the other.** Which form, and the switch between them, belong to the app's schedule; strvct supplies the two fields (`SvDayOfMonthField`, `SvWeekdayOfMonthField`) and their values.
+
+As built (2026-12-10):
+
+- **The value is one String**, `"1SA"` or `"-1FR"`, in a slot of type `"String"` that opts in with `slot.setFieldInspectorClassName("SvWeekdayOfMonthField")`. A schedule stores one thing, and it exports as written.
+- **The field is a node with two options grids that target the field itself.** It answers `ordinal()`/`setOrdinal()` and `weekday()`/`setWeekday()` by reading and rewriting the slot's string, so it holds no state of its own, and the grids are plain `SvOptionsNode`s with the shared grid layout. Picking one part while the value is unset takes the other part's first item ("1SA" from Saturday alone).
+- **Cells use short labels** ("2nd", "Sat") because seven full weekday names do not fit a column; the summary uses the full words ("Second Saturday").
+- **Week start is configuration for now**: `firstWeekday` ("MO", iCalendar's default, or "SU"), set by the app. Deriving it from the locale waits for step 5, which needs it for the month grid anyway; `SvI18n` holds a language, not a region, so it cannot answer that yet.
+- **The field posts no update when it syncs.** It is a subnode of its target, so an update would bubble to the target and come back as another sync. The first browser run caught that loop; the headless test cannot.
 
 ### 5. Later: a month grid for a full date
 
@@ -134,7 +142,7 @@ Events calendars (week and day views, timed events, overlaps, dragging), date ra
 1. **Done 2026-12-10.** **`nodeChildrenGridColumnCount()`** in `SvViewableNode` and `SvTilesView_grid`, with a headless check that the hint is read and a look in the browser at 7 columns in a narrow and a wide column.
 2. **Done 2026-12-10.** **Options as a grid**: the layout slots on `SvOptionsNode`, `isLabelOnly` and `spansRow` items, the role hint, and the pick changing in place instead of rebuilding. A headless test: an options grid keeps its cells across a pick and rebuilds them when its items change.
 3. **Done 2026-12-10.** **`SvDayOfMonthField`**, opted into with `setFieldInspectorClassName`, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
-4. **`SvWeekdayOfMonthField`**, the `WeekdayOfMonth` slot type and its summary, with the same kind of headless test.
+4. **Done 2026-12-10.** **`SvWeekdayOfMonthField`**, opted into with `setFieldInspectorClassName` (not a `WeekdayOfMonth` slot type, for the reason in step 3), and its summary, with the same kind of headless test.
 5. **The date tree for `SvDateField`**: the years window, year, month and day levels computed lazily, shown as grids with zooming where there is room and as Miller columns where there is not (check on a narrow viewport), locale week start. Then, as its own decision, storing dates as calendar dates.
 6. **The calendar protocol**, Gregorian only, when step 5 is done.
 
@@ -150,4 +158,5 @@ Events calendars (week and day views, timed events, overlaps, dragging), date ra
 - **2026-12-09, questions settled** (Steve): the weekday-of-month form later but definitely supported; the grid role from a node hint, not from the column count; "Last day" as a cell after the 31st.
 - **2026-12-09, shared core** (Steve, Claude): to share as much code as possible across uses, every picker is an options node (`SvOptionsNode`) laid out as a grid: temporary cells built from items, the picked value the only stored state, positioned pickers (a month, a year, a block of years) computing their items from a position, and zooming between them. Replaces the separate day-of-month node classes proposed first.
 - **2026-12-10, steps 1–3 built** (Claude, at Steve's go): tests `TestTilesViewGrid` (fixed columns, the spanning cell's column, label cells skipped, the container role) and `TestDayOfMonthField` (made through `Slot.newInspectorField`; picks write the slot and move in place with the same option nodes; ordinals; the note; valid values; label items), and checked in a browser in a minimal strvct app: 7 columns, "Last day" from the 4th column to the row's end, a click and the arrow keys with Enter pick and update the summary, no forced layouts while picking. Differences from the plan: the slot opts in with `setFieldInspectorClassName`, not a slot type; the calendar pickers are listboxes until rows exist for `role="grid"`; a fixed column count does not use `nodeChildrenTileWidth` as a minimum.
+- **2026-12-10, step 4 built** (Claude, at Steve's go): `TestWeekdayOfMonthField` (made through `Slot.newInspectorField`; the two grids and their items; picks write the slot keeping the other part; the slot moving both picks with the same cells; an unset value; a Sunday week start; summaries and valid values), and checked in a browser at 1100px and 390px: Last then Friday reads "Last Friday", no page errors. Its forced layouts (one per click) all come from `SvRightEdgePanGestureRecognizer` measuring the column under the pointer, which every app has, not from the pickers.
 - **2026-12-09, the UI chooses** (Steve): the presentation may differ by UI; a watch may want Miller columns instead of a grid. So a full date is modeled as a lazy tree of levels (years window, year, month, day) rather than one picker with a position, the nodes give roles only, and each UI draws grids, columns or its own picker from the same nodes.
