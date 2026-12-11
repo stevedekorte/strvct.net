@@ -449,13 +449,27 @@
     }
 
     /**
-     * @description Left along a row; from a row's first cell, back a column.
+     * @description Whether left and right step through the cells in reading
+     * order, wrapping between rows, as in a calendar: in a grid of choices
+     * (a listbox), whose cells open no column of their own. Escape still
+     * goes back a column from any cell.
+     * @returns {Boolean}
+     * @category Grid
+     */
+    gridWrapsRows () {
+        return this.containerAriaRole() === "listbox";
+    }
+
+    /**
+     * @description Left: the previous cell. From a row's first cell, back a
+     * column, unless the grid wraps rows (then only from the first cell).
      * @returns {SvTilesView_grid}
      * @category Grid
      */
     moveGridLeft () {
         const index = this.selectedTileIndex();
-        if (index <= 0 || this.gridPlacements()[index].col === 0) {
+        const isRowStart = index > 0 && !this.gridWrapsRows() && this.gridPlacements()[index].col === 0;
+        if (index <= 0 || isRowStart) {
             this.moveLeft();
             return this;
         }
@@ -464,14 +478,23 @@
     }
 
     /**
-     * @description Right along a row; from a row's last cell, into the
-     * column the selected cell opened.
+     * @description Right: the next cell. From a row's last cell, into the
+     * column the selected cell opened, unless the grid wraps rows (then the
+     * next row; the last cell stays).
      * @returns {SvTilesView_grid}
      * @category Grid
      */
     moveGridRight () {
         const index = this.selectedTileIndex();
-        if (index === -1 || index === this.tiles().length - 1) {
+        if (index === -1) {
+            this.moveRight();
+            return this;
+        }
+        if (this.gridWrapsRows()) {
+            this.selectGridTileByOffset(1);
+            return this;
+        }
+        if (index === this.tiles().length - 1) {
             this.moveRight();
             return this;
         }

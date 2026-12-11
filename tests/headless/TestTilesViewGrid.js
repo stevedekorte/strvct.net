@@ -61,7 +61,7 @@ function nodeStub (layout, cellWidth) {
 }
 
 /** A grid of `count` tiles, `columns` to a row, with `selected` selected; `labels` are the indexes of label cells. */
-function gridStub (count, columns, selected, labels = [], spanning = []) {
+function gridStub (count, columns, selected, labels = [], spanning = [], wraps = false) {
     const p = proto();
     const g = {
         selected: selected,
@@ -78,6 +78,7 @@ function gridStub (count, columns, selected, labels = [], spanning = []) {
         gridColumnCount: () => columns,
         isLabelOnlyTileAt: (i) => labels.includes(i),
         gridSpansList: () => Array.from({ length: count }, (_, i) => spanning.includes(i)),
+        gridWrapsRows: () => wraps,
         moveLeft: () => g.moved.push("left"),
         moveRight: () => g.moved.push("right")
     };
@@ -193,6 +194,21 @@ async function main () {
     g = gridStub(40, 7, 9, labels);
     g.moveGridRight();
     check(g.selected === 10, "right onto a day moves");
+
+    console.log("\nA grid of choices wraps left and right between rows (7 to a row)");
+    g = gridStub(33, 7, 7, [], [31], true);
+    g.moveGridLeft();
+    check(g.selected === 6 && g.moved.length === 0, "left from the 8th goes to the 7th, not back a column");
+    g.moveGridRight();
+    check(g.selected === 7 && g.moved.length === 0, "right from the 7th goes to the 8th");
+    g = gridStub(33, 7, 0, [], [31], true);
+    g.moveGridLeft();
+    check(g.selected === 0 && g.moved[0] === "left", "left from the first cell goes back a column");
+    g = gridStub(32, 7, 31, [], [31], true);
+    g.moveGridRight();
+    check(g.selected === 31 && g.moved.length === 0, "right from the last cell stays");
+    const wraps = (role) => p.gridWrapsRows.call({ containerAriaRole: () => role });
+    check(wraps("listbox") === true && wraps("list") === false, "only a listbox wraps; other grids keep row ends for their columns");
 
     console.log("\nThe container's role");
     const role = (node) => SvGlobals.get("SvTilesView").prototype.containerAriaRole.call({ node: () => node });
