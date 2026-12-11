@@ -1404,7 +1404,7 @@
      * @category Scrolling
      */
     resetForNewContent () {
-        SvScrollTrace.shared().record("land", { node: this.contentView() && this.contentView().node() ? this.contentView().node().svType() : null });
+        SvScrollTrace.shared().noteLanding(this.contentView() ? this.contentView().node() : null);
         this.setIsAnchored(false);
         this.clearAnchorPadding();
         this.setViewportRefNode(null);

@@ -58,6 +58,16 @@
             slot.setAllowsNullValue(true);
         }
         {
+            const slot = this.newSlot("landedNode", null); // the content the scroll view last landed on
+            slot.setSlotType("Object");
+            slot.setAllowsNullValue(true);
+        }
+        {
+            const slot = this.newSlot("contextResolver", null); // set by the app: landed node -> its context id (a session id)
+            slot.setSlotType("Function");
+            slot.setAllowsNullValue(true);
+        }
+        {
             const slot = this.newSlot("buildLabel", null); // set by the app: which build recorded it
             slot.setSlotType("String");
             slot.setAllowsNullValue(true);
@@ -178,6 +188,41 @@
         }).join("<");
     }
 
+    /**
+     * @description The scroll view landed on new content: the trace's context
+     * follows it (through the app's contextResolver).
+     * @param {SvNode|null} node
+     * @returns {SvScrollTrace}
+     * @category Recording
+     */
+    noteLanding (node) {
+        this.setLandedNode(node || null);
+        this.record("land", { node: node ? node.svType() : null, context: this.currentContextId() });
+        return this;
+    }
+
+    /**
+     * @description Whose trace this is now: the context id set explicitly, or
+     * the one the app resolves from the content last landed on.
+     * @returns {String|null}
+     * @category Recording
+     */
+    currentContextId () {
+        if (this.contextId()) {
+            return this.contextId();
+        }
+        const resolver = this.contextResolver();
+        const node = this.landedNode();
+        if (!resolver || !node) {
+            return null;
+        }
+        try {
+            return resolver(node) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
     // --- sending ---
 
     startFlushing () {
@@ -242,7 +287,7 @@
      */
     batchJson (batch, skipped) {
         return {
-            sessionId: this.contextId(),
+            sessionId: this.currentContextId(),
             seq: this.batchSeq(),
             build: this.buildLabel(),
             viewport: typeof window !== "undefined" ? [innerWidth, innerHeight] : null,
