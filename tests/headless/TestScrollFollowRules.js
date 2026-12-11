@@ -246,6 +246,21 @@ function geo (scrollTop, extra = {}) {
         check(derived === 1, "no glide in flight: the reading position is left alone");
     }
 
+    console.log("\na reply that only showed a working line, compacted once passed");
+    {
+        const tile = Object.create(SvGlobals.get("SvChatMessageTile").prototype);
+        let compacted = false, hasText = false;
+        tile.isProgressCompacted = () => compacted;
+        tile.hasStickyUserFacingContent = () => hasText;
+        tile.isShownInPlace = () => false;
+        tile.node = () => ({ parentNode: () => ({ subnodeIsVisible: () => true }), isVisible: () => true });
+        check(tile.nodeIsVisible() === true, "not compacted: shown as its node says");
+        compacted = true;
+        check(tile.nodeIsVisible() === false, "compacted: a re-sync keeps it hidden (it showed again for a moment whenever the list re-synced)");
+        hasText = true;
+        check(tile.nodeIsVisible() === true, "compacted, but now with something to read: shown");
+    }
+
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
