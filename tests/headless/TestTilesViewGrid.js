@@ -156,6 +156,16 @@ async function main () {
     check(places[31].row === 4 && places[31].col === 3 && places[31].lastCol === 6, "\"Last day\" fills the 5th row from the 4th column");
     check(places[32].row === 5 && places[32].col === 0 && places[32].lastCol === 6, "the cell after it starts the next row, and fills it");
     check(p.gridCellColumnFor(places[32].col, 7, true) === "1 / -1", "so it is placed from the 1st column, not the 5th (its index alone said the 5th)");
+    const marks = (place) => {
+        const attrs = new Set();
+        p.markGridEdges({ setAttribute: (k) => attrs.add(k), removeAttribute: (k) => attrs.delete(k) }, place, 7);
+        return [...attrs].sort().join(",");
+    };
+    check(marks(places[0]) === "data-grid-left,data-grid-top", "the first cell is on the top and left edges");
+    check(marks(places[6]) === "data-grid-right,data-grid-top", "the 7th is on the top and right edges");
+    check(marks(places[31]) === "data-grid-right", "\"Last day\" reaches the right edge");
+    check(marks(places[32]) === "data-grid-left,data-grid-right", "a full-row cell is on both side edges");
+    check(marks(places[10]) === "", "an inner cell is on no edge");
     g = gridStub(33, 7, 27, [], [31, 32]);
     g.moveGridRows(1);
     check(g.selected === 31, "down from the 28th lands on \"Last day\", which covers its column");
