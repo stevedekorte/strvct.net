@@ -223,6 +223,14 @@
                 align-content: start;
                 gap: var(--sv-grid-gap);
             }
+            /* a grid of choices (a picker): the space between its cells also
+               runs around its inner edge, so the edge cells' highlights sit
+               as far from the border as from each other */
+            .SvGridTiles[role="listbox"] {
+                gap: var(--sv-option-grid-gap, 6px);
+                padding: var(--sv-option-grid-gap, 6px) !important;
+                box-sizing: border-box;
+            }
             /* a fixed row length: exactly that many equal columns */
             .SvGridTiles.SvGridTilesFixed {
                 grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
