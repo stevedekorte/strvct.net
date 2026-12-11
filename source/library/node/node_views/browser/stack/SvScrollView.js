@@ -55,10 +55,25 @@
  *   element into view) — ignored; the current intent re-asserts on the next
  *   geometry change
  *
- * Anchor mode (question anchoring): anchorOnSubview() pins a message tile to
- * the top of the viewport (adding bottom padding so there is room to do so)
- * while its response streams in below. It is "preserve" intent plus padding
- * bookkeeping; releaseAnchor() ends it without moving the viewport.
+ * Anchor mode (question anchoring): anchorOnSubview() brings a message tile to
+ * the top of the viewport while its response streams in below. The bottom
+ * padding (the "runway") is only as much as it takes to hold it there, and
+ * shrinks as the response fills it; after the anchor is released only blank
+ * that is still on screen survives, and it goes once it scrolls out of view.
+ * The padding also absorbs content shrinking under a view at the end, so the
+ * browser never clamps scrollTop (chat scroll, proposal G, 2026-12-10).
+ *
+ * Following vs reading: the view follows what is revealed (SvScrollView_follow)
+ * only while isFollowing. Any user scroll makes the reader a reader; reaching
+ * the end again, a send, the continue link, or resumeFollowing() makes them a
+ * follower again. "Continue to the latest" shows only once the reader has
+ * scrolled UP since they were last following, and never at the bottom ("at
+ * the bottom" = within computeScrollTolerance() px of the natural end, the
+ * padding not counted).
+ *
+ * One scroll owner: while a glide (glideTo) is in flight, geometry passes only
+ * adjust the padding; nothing else writes scrollTop. No programmatic move goes
+ * past the natural end.
  */
 (class SvScrollView extends SvDomView {
 
@@ -186,17 +201,6 @@
         }
 
         /**
-         * @member {Boolean} isSmoothScrollingToBottom - True while the
-         * smooth scroll started by scrollToBottomSmooth() is in flight; its
-         * intermediate scroll events must not be classified as user intent.
-         * @category State
-         */
-        {
-            const slot = this.newSlot("isSmoothScrollingToBottom", false);
-            slot.setSlotType("Boolean");
-        }
-
-        /**
          * @member {Boolean} hasPendingIntentRetry - True while a deferred
          * applyScrollIntent() is scheduled (used when an apply is suppressed
          * during an active user scroll session).
@@ -237,6 +241,115 @@
             const slot = this.newSlot("lastContinueLinkDecision", null);
             slot.setSlotType("Boolean");
         }
+
+        /**
+         * @member {Boolean} isFollowing - Whether the reader is following what is
+         * revealed (live) rather than reading elsewhere. Only following moves
+         * the view to keep up with new content.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("isFollowing", true);
+            slot.setSlotType("Boolean");
+        }
+
+        /**
+         * @member {Boolean} hasScrolledUpSinceFollowing - Whether the reader has
+         * scrolled up since they were last following: the only state in which
+         * "Continue to the latest" shows.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("hasScrolledUpSinceFollowing", false);
+            slot.setSlotType("Boolean");
+        }
+
+        /**
+         * @member {Number} lastKnownScrollTop - scrollTop at the last scroll event,
+         * to tell an upward user scroll from a downward one.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("lastKnownScrollTop", 0);
+            slot.setSlotType("Number");
+        }
+
+        /**
+         * @member {Object} glide - The programmatic scroll in flight ({from, to,
+         * start, duration}), or null. While it runs it owns scrollTop.
+         * @category Scrolling
+         */
+        {
+            const slot = this.newSlot("glide", null);
+            slot.setSlotType("Object");
+            slot.setAllowsNullValue(true);
+        }
+
+        /**
+         * @member {SvNode} anchorNode - The node anchored at the top (the message
+         * just sent) while its response comes in; the runway is sized from it.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("anchorNode", null);
+            slot.setSlotType("SvNode");
+            slot.setAllowsNullValue(true);
+        }
+
+        /**
+         * @member {Boolean} allowsScrollbar - Whether this view shows a
+         * scrollbar at all (its node's nodeShowsScrollbar hint, via SvNavView):
+         * then only while the reader scrolls (revealScrollbar).
+         * @category UI
+         */
+        {
+            const slot = this.newSlot("allowsScrollbar", false);
+            slot.setSlotType("Boolean");
+        }
+
+        /**
+         * @member {Set} noticedNodes - Nodes whose tiles have already been seen
+         * to appear, so each appearance is acted on once.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("noticedNodes", null);
+            slot.setSlotType("Set");
+        }
+
+        /**
+         * @member {Array} unseenNodes - Nodes that appeared off screen and want
+         * the reader to know (nodeUnseenLabel), in order of appearance.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("unseenNodes", null);
+            slot.setSlotType("Array");
+        }
+
+        /**
+         * @member {Number} landedAt - While the view lands on new content: when
+         * the last tile appeared (null until one has). Tiles appearing within
+         * landingSettleMs() of it are the conversation loading, not arrivals.
+         * @category State
+         */
+        {
+            const slot = this.newSlot("landedAt", null);
+            slot.setSlotType("Number");
+            slot.setAllowsNullValue(true);
+        }
+
+        /**
+         * @member {SvNode} pendingAnchorNode - A sent message that was not shown
+         * yet when it asked to be anchored (it waits behind a reply still being
+         * narrated): anchored when its tile appears (SvScrollView_attention).
+         * @category State
+         */
+        {
+            const slot = this.newSlot("pendingAnchorNode", null);
+            slot.setSlotType("SvNode");
+            slot.setAllowsNullValue(true);
+        }
     }
 
     /**
@@ -254,6 +367,8 @@
         this.setBackgroundColor("transparent");
         this.setIsRegisteredForBrowserDrop(true);
         this.setPendingProgrammaticScrolls([]);
+        this.setNoticedNodes(new Set());
+        this.setUnseenNodes([]);
         return this;
     }
 
@@ -355,6 +470,8 @@
         if (this._sticksToBottom !== aBool) {
             this._sticksToBottom = aBool;
             if (aBool) {
+                // the view does its own anchoring: the browser's would be a second writer
+                this.setCssProperty("overflow-anchor", "none");
                 this.listenForScroll();
                 this.startUserInputMonitoringIfNeeded();
                 this.startResizeObserverIfNeeded();
@@ -387,7 +504,7 @@
      */
     startUserInputMonitoringIfNeeded () {
         if (!this.userInputListener()) {
-            const listener = () => this.recordUserInput();
+            const listener = (event) => this.recordUserInput(event);
             this.setUserInputListener(listener);
             this.userInputEventNames().forEach((name) => {
                 this.element().addEventListener(name, listener, { passive: true, capture: true });
@@ -410,10 +527,14 @@
         }
         const observer = new ResizeObserver(() => this.onContentGeometryChanged());
         this.setContentResizeObserver(observer);
-        this.observeElementResize(this.element());
+        this.observeElementResize(this.element(), "border-box");
         const contentView = this.contentView();
         if (contentView) {
-            this.observeElementResize(contentView.element());
+            // The content's CONTENT box: the runway is its bottom padding, which
+            // this observer's own pass writes. Watching the border box made each
+            // of those writes re-trigger the observer ("ResizeObserver loop
+            // completed with undelivered notifications").
+            this.observeElementResize(contentView.element(), "content-box");
         }
         return this;
     }
@@ -425,10 +546,10 @@
      * @returns {SvScrollView} The SvScrollView instance.
      * @category DOM
      */
-    observeElementResize (element) {
+    observeElementResize (element, box) {
         const observer = this.contentResizeObserver();
         try {
-            observer.observe(element, { box: "border-box" });
+            observer.observe(element, { box: box || "border-box" });
         } catch {
             observer.observe(element); // older Safari: no observe options support
         }
@@ -497,14 +618,111 @@
 
     /**
      * @description Records user input, arming (or extending) the user scroll
-     * session and cancelling any in-flight smooth scroll.
+     * session and ending any in-flight glide where it is.
      * @returns {SvScrollView} The SvScrollView instance.
      * @category Event Handling
      */
-    recordUserInput () {
+    recordUserInput (event) {
         const now = performance.now();
+        this.traceGesture(event, now);
         this.setUserScrollSessionUntil(Math.max(this.userScrollSessionUntil(), now + this.userInputArmMs()));
-        this.setIsSmoothScrollingToBottom(false);
+        this.endGlideHere();
+        return this;
+    }
+
+    /**
+     * @description The scrollbar's thumb color while it shows.
+     * @returns {String}
+     * @category UI
+     */
+    scrollbarShownColor () {
+        return "var(--sv-text-dim) transparent";
+    }
+
+    /**
+     * @description How long the scrollbar stays after the reader's last scroll.
+     * @returns {Number} ms
+     * @category UI
+     */
+    scrollbarLingerMs () {
+        return 900;
+    }
+
+    /**
+     * @description Whether the view allows a scrollbar: its width is kept (so a
+     * classic scrollbar keeps its room and the text never rewraps), its thumb
+     * transparent until the reader scrolls. Chrome on macOS shows an overlay
+     * scrollbar on every scroll, the view's own glides included (2026-12-11,
+     * Dean: "the scroll bar appears when new text is added").
+     * @param {Boolean} oldValue
+     * @param {Boolean} newValue
+     * @category UI
+     */
+    didUpdateSlotAllowsScrollbar (oldValue, newValue) {
+        this.setCssProperty("scrollbar-color", newValue ? "transparent transparent" : null);
+    }
+
+    /**
+     * @description The reader scrolled: the scrollbar shows, and fades
+     * scrollbarLingerMs() after their last scroll. Style writes only.
+     * @returns {SvScrollView}
+     * @category UI
+     */
+    revealScrollbar () {
+        if (!this.allowsScrollbar()) {
+            return this;
+        }
+        this.setCssProperty("scrollbar-color", this.scrollbarShownColor());
+        this.addTimeout(() => this.hideScrollbar(), this.scrollbarLingerMs(), "hideScrollbar");
+        return this;
+    }
+
+    /**
+     * @description The scrollbar's thumb goes transparent again.
+     * @returns {SvScrollView}
+     * @category UI
+     */
+    hideScrollbar () {
+        if (this.allowsScrollbar()) {
+            this.setCssProperty("scrollbar-color", "transparent transparent");
+        }
+        return this;
+    }
+
+    /**
+     * @description Records a gesture in the scroll trace: the first of a run
+     * (a wheel fires many events; one is enough until it pauses).
+     * @param {Event} event
+     * @param {Number} now
+     * @returns {SvScrollView}
+     * @category Diagnostics
+     */
+    traceGesture (event, now) {
+        const trace = SvScrollTrace.shared();
+        if (trace.isEnabled() && event && (now > this.userScrollSessionUntil() || event.type !== "wheel")) {
+            const target = event.target && event.target.closest ? event.target.closest("[class]") : null;
+            trace.record("gesture", { type: event.type, on: target ? String(target.className).split(" ")[0].slice(0, 40) : null, gliding: this.isGliding() });
+        }
+        return this;
+    }
+
+    /**
+     * @description The reader's gesture (a tap on a card, a wheel, a touch)
+     * ends a glide in flight, and where the view stopped becomes the reading
+     * position. Ending it without that left the reading position where it
+     * was before the glide began (the last send, or where the view landed),
+     * and the next layout pass restored the view to it: a tap on Roll during
+     * the card's arrival glide moved the view back up (2026-12-10, Dean).
+     * One read (scrollTop), in an input handler, before any write.
+     * @returns {SvScrollView}
+     * @category Scrolling
+     */
+    endGlideHere () {
+        if (this.isGliding()) {
+            this.setGlide(null);
+            this.deriveViewportRef();
+            SvScrollTrace.shared().record("glideStop", { by: "gesture", top: this.isTracing() ? Math.round(this.element().scrollTop) : null });
+        }
         return this;
     }
 
@@ -563,8 +781,11 @@
         }
         const now = performance.now();
         this.purgeStalePendingScrolls(now);
-        if (!this.consumePendingProgrammaticScroll(geometry) && !this.isSmoothScrollingToBottomStill(geometry)) {
-            if (now <= this.userScrollSessionUntil()) {
+        if (!this.consumePendingProgrammaticScroll(geometry)) {
+            const byUser = now <= this.userScrollSessionUntil();
+            SvScrollTrace.shared().record("scroll", { by: byUser ? "user" : "foreign", from: Math.round(this.lastKnownScrollTop()), top: Math.round(geometry.scrollTop), sh: geometry.scrollHeight, ch: geometry.clientHeight });
+            if (byUser) {
+                this.revealScrollbar();
                 this.setUserScrollSessionUntil(now + this.scrollSessionExtendMs());
                 this.updateIntentFromUserScroll(geometry);
             }
@@ -572,27 +793,9 @@
             // change nothing; the current intent re-asserts on the next
             // geometry change
         }
-        this.updateScrollToBottomButton();
-    }
-
-    /**
-     * @description Whether the smooth scroll to bottom is still in flight,
-     * clearing the flag once the bottom is reached.
-     * @returns {Boolean} True while intermediate smooth-scroll events should be ignored.
-     * @category State
-     */
-    isSmoothScrollingToBottomStill (geometry) {
-        if (!this.isSmoothScrollingToBottom()) {
-            return false;
-        }
-        if (this.isAtBottomForGeometry(geometry)) {
-            // arrived: the link is one deliberate scroll, not a request to
-            // follow whatever streams in next
-            this.setIsSmoothScrollingToBottom(false);
-            this.setScrollIntent("preserve");
-            this.deriveViewportRef(geometry);
-        }
-        return true;
+        this.setLastKnownScrollTop(geometry.scrollTop);
+        this.pruneUnseenForGeometry(geometry);
+        this.updateScrollToBottomButtonForGeometry(geometry);
     }
 
     /**
@@ -639,8 +842,43 @@
         // scroll down to the end of a streaming reply into following the
         // stream, so new content moved the viewport. The user's position is
         // always held; only explicit API calls select "bottom".
+        const g = geometry || this.scrollGeometry();
         this.setScrollIntent("preserve");
-        this.deriveViewportRef(geometry || this.scrollGeometry());
+        this.deriveViewportRef(g);
+        this.updateFollowingFromUserScroll(g);
+        return this;
+    }
+
+    /**
+     * @description A user scroll makes the reader a reader; reaching the end
+     * makes them a follower again. Remembers an upward scroll, which is what
+     * lets "Continue to the latest" show.
+     * @param {Object} geometry - scrollGeometry() snapshot after the scroll.
+     * @returns {SvScrollView}
+     * @category State
+     */
+    updateFollowingFromUserScroll (geometry) {
+        const atBottom = this.isAtBottomForGeometry(geometry);
+        if (geometry.scrollTop < this.lastKnownScrollTop() - 0.5) {
+            this.setHasScrolledUpSinceFollowing(true);
+        }
+        if (atBottom) {
+            this.setHasScrolledUpSinceFollowing(false);
+        }
+        this.setIsFollowing(atBottom);
+        return this;
+    }
+
+    /**
+     * @description Makes the reader a follower again, without moving the view
+     * (a tap on a roll request: what comes next is their own turn).
+     * @returns {SvScrollView}
+     * @category State
+     */
+    resumeFollowing () {
+        this.setIsFollowing(true);
+        this.setHasScrolledUpSinceFollowing(false);
+        this.updateScrollToBottomButton();
         return this;
     }
 
@@ -653,6 +891,7 @@
      */
     setScrollIntent (intent) {
         if (this._scrollIntent !== intent) {
+            SvScrollTrace.shared().record("intent", { intent });
             if (this.isScrollDebugging()) {
                 console.log("[ScrollDebug] " + this.svTypeId() + " intent " + this._scrollIntent + " -> " + intent);
             }
@@ -720,17 +959,149 @@
             this.scheduleIntentRetry();
             return this;
         }
-        let scrollTopAfter = geometry.scrollTop;
-        if (this.scrollIntent() === "bottom") {
-            scrollTopAfter = this.programmaticScrollTo(geometry.naturalHeight - geometry.clientHeight, geometry);
+        // Read phase continued: the tiles that appeared since the last pass (the
+        // first one after landing ends the landing pin, so it is noticed before
+        // the intent is read), the anchor's and the reference tile's positions.
+        // No writes before this.
+        const arrivals = this.noticeArrivals(geometry);
+        const isBottom = this.scrollIntent() === "bottom";
+        const anchorTop = this.anchorTileTop();
+        const refTarget = isBottom || this.isGliding() ? null : this.viewportRefTarget();
+        this.pruneUnseenForGeometry(geometry); // reads only the unseen tiles' positions
+        // Write phase.
+        const g = this.applyRunwayPadding(geometry, anchorTop, refTarget);
+        let scrollTopAfter = g.scrollTop;
+        if (this.isGliding()) {
+            // the glide owns scrollTop
+        } else if (isBottom) {
+            scrollTopAfter = this.programmaticScrollTo(g.naturalHeight - g.clientHeight, g);
         } else {
-            scrollTopAfter = this.restoreViewportPosition(geometry);
+            scrollTopAfter = this.restoreViewportPosition(g, refTarget);
         }
+        const after = Object.assign({}, g, { scrollTop: scrollTopAfter });
+        this.actOnArrivals(arrivals, after);
         // The button decision uses the position we just WROTE, not a re-read: the
         // pre-write snapshot would be stale (showing the button for a frame after
         // pinning to the bottom), and re-measuring would force layout.
-        this.updateScrollToBottomButtonForGeometry(
-            Object.assign({}, geometry, { scrollTop: scrollTopAfter }));
+        this.updateScrollToBottomButtonForGeometry(after);
+        return this;
+    }
+
+    // --- the runway (bottom padding) ---
+
+    /**
+     * @description The anchored tile's top (content px), or null when nothing
+     * is anchored or its tile is gone. One layout read, in the read phase.
+     * @returns {Number|null}
+     * @category Calculation
+     */
+    anchorTileTop () {
+        const tile = this.isAnchored() ? this.tileStandingFor(this.anchorNode()) : null;
+        if (tile && tile.node() !== this.anchorNode()) {
+            this.setAnchorNode(tile.node()); // the anchored message was replaced by its copy (a client's echo, then the host's)
+        }
+        return tile ? tile.element().offsetTop : null;
+    }
+
+    /**
+     * @description The bottom padding for this geometry: as much as holding the
+     * anchored tile at the top needs; else whatever blank is still on screen
+     * (so nothing visible moves); and never less than holding the reading
+     * position needs (content that shrank under a view at the end must not
+     * make the browser clamp scrollTop).
+     * @param {Object} geometry - scrollGeometry() snapshot.
+     * @param {Number|null} anchorTop - anchorTileTop().
+     * @param {Number|null} refTarget - viewportRefTarget(), or null.
+     * @param {Number} currentPadding - the padding now.
+     * @returns {Number} px
+     * @category Calculation
+     */
+    runwayPaddingFor (geometry, anchorTop, refTarget, currentPadding) {
+        const room = (top) => top + geometry.clientHeight - geometry.naturalHeight;
+        const need = anchorTop === null ? 0 : Math.max(0, room(anchorTop));
+        const visible = Math.max(0, room(geometry.scrollTop));
+        let padding = Math.max(need, Math.min(visible, currentPadding));
+        if (refTarget !== null) {
+            padding = Math.max(padding, room(refTarget));
+        }
+        return Math.max(0, Math.ceil(padding));
+    }
+
+    /**
+     * @description Writes the runway padding for this geometry if it changed,
+     * and returns the geometry as it is after the write.
+     * @returns {Object} geometry with the new scrollHeight
+     * @category Scrolling
+     */
+    applyRunwayPadding (geometry, anchorTop, refTarget) {
+        const current = this.anchorPaddingPx();
+        const padding = this.runwayPaddingFor(geometry, anchorTop, refTarget, current);
+        if (padding !== current) {
+            SvScrollTrace.shared().record("runway", { px: padding, was: current });
+            this.setAnchorPaddingPx(padding);
+        }
+        return Object.assign({}, geometry, { scrollHeight: geometry.naturalHeight + padding });
+    }
+
+    // --- glides: the one programmatic motion ---
+
+    /**
+     * @description Whether a glide is in flight.
+     * @returns {Boolean}
+     * @category Scrolling
+     */
+    isGliding () {
+        return this.glide() !== null;
+    }
+
+    /**
+     * @description Scrolls to target over durationMs, eased, one write per
+     * frame. While it runs nothing else writes scrollTop; a user gesture ends
+     * it. When it lands, the position becomes the reading position.
+     * @param {Number} target - scrollTop to reach.
+     * @param {Number} durationMs
+     * @param {Number} fromTop - unused: the glide starts from where the view is on its first frame (kept for callers that pass their snapshot).
+     * @returns {SvScrollView}
+     * @category Scrolling
+     */
+    glideTo (target, durationMs, fromTop) {
+        const isNew = !this.isGliding();
+        if (this.isTracing()) {
+            SvScrollTrace.shared().record("glide", { to: Math.round(target), from: Math.round(this.element().scrollTop), ms: durationMs, isNew, why: SvScrollTrace.shared().callerSummary() });
+        }
+        // "from" is taken on the first frame, from where the view really is then
+        // (content can change between the caller's snapshot and that frame).
+        this.setGlide({ from: null, to: target, start: null, duration: durationMs });
+        if (isNew) {
+            requestAnimationFrame(() => this.stepGlide());
+        }
+        return this;
+    }
+
+    /**
+     * @description One frame of the glide: one read phase, one write.
+     * @returns {SvScrollView}
+     * @category Scrolling
+     */
+    stepGlide () {
+        const glide = this.glide();
+        if (!glide) {
+            return this;
+        }
+        if (glide.from === null) {
+            glide.from = this.element().scrollTop; // read, before this frame's write
+            glide.start = performance.now();
+        }
+        const p = Math.min(1, (performance.now() - glide.start) / glide.duration);
+        const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        const top = this.programmaticScrollTo(glide.from + (glide.to - glide.from) * eased);
+        if (p < 1) {
+            requestAnimationFrame(() => this.stepGlide());
+        } else {
+            this.setGlide(null);
+            this.deriveViewportRef({ scrollTop: top });
+            SvScrollTrace.shared().record("glideEnd", { top: Math.round(top) });
+        }
         return this;
     }
 
@@ -797,12 +1168,38 @@
         const g = geometry || this.scrollGeometry();
         const clamped = Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight));
         if (Math.abs(g.scrollTop - clamped) >= 1) {
+            this.traceWrite(g, clamped, target);
             e.scrollTop = clamped;
             this.pendingProgrammaticScrolls().push({ top: clamped, at: performance.now() });
             this.setLastWrittenScrollTop(clamped);
             return clamped;
         }
         return g.scrollTop; // unchanged
+    }
+
+    /**
+     * @description Records a programmatic scrollTop write: from, to, asked, why.
+     * @param {Object} g - the geometry it was decided from
+     * @param {Number} to
+     * @param {Number} target
+     * @returns {SvScrollView}
+     * @category Diagnostics
+     */
+    traceWrite (g, to, target) {
+        const trace = SvScrollTrace.shared();
+        if (trace.isEnabled()) {
+            trace.record("write", { from: Math.round(g.scrollTop), to: Math.round(to), asked: Math.round(target), sh: g.scrollHeight, ch: g.clientHeight, why: trace.callerSummary(1) });
+        }
+        return this;
+    }
+
+    /**
+     * @description Whether the scroll trace is recording.
+     * @returns {Boolean}
+     * @category Diagnostics
+     */
+    isTracing () {
+        return SvScrollTrace.shared().isEnabled();
     }
 
     /**
@@ -894,7 +1291,22 @@
      * @category State
      */
     viewportRefTile () {
-        return this.tileForNode(this.viewportRefNode());
+        const tile = this.tileStandingFor(this.viewportRefNode());
+        if (tile && tile.node() !== this.viewportRefNode()) {
+            this.setViewportRefNode(tile.node()); // the reference was replaced by its copy
+        }
+        return tile;
+    }
+
+    /**
+     * @description The scrollTop that keeps the reference tile at its viewport
+     * offset, or null if there is no reference tile. One layout read.
+     * @returns {Number|null}
+     * @category State
+     */
+    viewportRefTarget () {
+        const tile = this.viewportRefTile();
+        return tile ? tile.element().offsetTop - this.viewportRefOffset() : null;
     }
 
     /**
@@ -920,19 +1332,19 @@
      * @returns {SvScrollView} The SvScrollView instance.
      * @category Scrolling
      */
-    restoreViewportPosition (geometry) {
+    restoreViewportPosition (geometry, refTarget) {
         const g = geometry || this.scrollGeometry();
-        const tile = this.viewportRefTile();
-        if (!tile) {
+        const target = refTarget === undefined ? this.viewportRefTarget() : refTarget;
+        if (target === null) {
             if (this.contentHasConnectedTiles()) {
                 this.deriveViewportRef();
             }
             return g.scrollTop;
         }
-        // The one unavoidable read here: which tile is the reference and where it
-        // sits. Everything else comes from the snapshot.
-        const target = tile.element().offsetTop - this.viewportRefOffset();
         const clamped = Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight));
+        if (this.isTracing() && Math.abs(g.scrollTop - clamped) >= 1) {
+            SvScrollTrace.shared().record("restore", { ref: this.viewportRefNode() ? this.viewportRefNode().svType() : null, offset: Math.round(this.viewportRefOffset()), to: Math.round(clamped) });
+        }
         if (this.isScrollDebugging() && Math.abs(g.scrollTop - clamped) > 1) {
             console.log("[ScrollDebug] " + this.svTypeId() + ".restoreViewportPosition() " + g.scrollTop + " -> " + clamped +
                 " (ref " + this.viewportRefNode().svTypeId() + " offset " + this.viewportRefOffset() + ")");
@@ -1010,7 +1422,7 @@
      * @category Calculation
      */
     computeScrollTolerance () {
-        return 10;
+        return 2; // "at the bottom": within 2px (subpixel slack) of the natural end
     }
 
     // --- explicit intent API ---
@@ -1023,7 +1435,11 @@
      */
     pinToBottom () {
         this.setIsAnchored(false);
+        this.setAnchorNode(null);
         this.clearAnchorPadding();
+        this.setGlide(null);
+        this.setIsFollowing(true);
+        this.setHasScrolledUpSinceFollowing(false);
         this.setScrollIntent("bottom");
         this.applyScrollIntent();
         return this;
@@ -1037,15 +1453,25 @@
      * @category Scrolling
      */
     scrollToBottomSmooth () {
-        this.setIsAnchored(false);
-        this.clearAnchorPadding();
-        this.setScrollIntent("bottom");
-        this.setIsSmoothScrollingToBottom(true);
-        this.element().scrollTo({
-            top: this.element().scrollHeight,
-            behavior: "smooth"
-        });
+        // "Continue to the latest": one glide to the natural end (never into the
+        // runway), and the reader follows again. Intent stays "preserve", so
+        // what arrives next is followed, not pinned to.
+        const g = this.scrollGeometry();
+        this.setIsFollowing(true);
+        this.setHasScrolledUpSinceFollowing(false);
+        this.setScrollIntent("preserve");
+        this.glideTo(Math.max(0, g.naturalHeight - g.clientHeight), this.linkGlideMs(), g.scrollTop);
+        this.updateScrollToBottomButtonForGeometry(Object.assign({}, g, { scrollTop: g.naturalHeight - g.clientHeight }));
         return this;
+    }
+
+    /**
+     * @description How long the continue link's glide takes.
+     * @returns {Number} ms
+     * @category Configuration
+     */
+    linkGlideMs () {
+        return 450;
     }
 
     /**
@@ -1056,13 +1482,21 @@
      * @category Scrolling
      */
     resetForNewContent () {
+        SvScrollTrace.shared().noteLanding(this.contentView() ? this.contentView().node() : null);
         this.setIsAnchored(false);
         this.clearAnchorPadding();
         this.setViewportRefNode(null);
         this.setViewportRefOffset(0);
-        this.setIsSmoothScrollingToBottom(false);
+        this.setAnchorNode(null);
+        this.setGlide(null);
         this.setPendingProgrammaticScrolls([]);
         this.setUserScrollSessionUntil(0);
+        this.setIsFollowing(true);
+        this.setHasScrolledUpSinceFollowing(false);
+        this.setNoticedNodes(new Set());
+        this.setUnseenNodes([]);
+        this.setPendingAnchorNode(null);
+        this.setLandedAt(null);
         this.setScrollIntent("bottom");
         this.applyScrollIntent();
         return this;
@@ -1091,9 +1525,11 @@
     updateScrollToBottomButtonForGeometry (geometry) {
         const button = this.scrollToBottomButton();
         if (button) {
-            const contentOverflows = geometry.naturalHeight > geometry.clientHeight;
-            const withinContent = (geometry.scrollTop + geometry.clientHeight) <= geometry.naturalHeight;
-            const shouldShow = !this.isAtBottomForGeometry(geometry) && contentOverflows && withinContent;
+            const linkShows = this.linkShowsForGeometry(geometry);
+            const unseenLabel = this.unseenLabel();
+            button.displayUnseenLabel(unseenLabel);
+            button.displayLink(linkShows || !unseenLabel);
+            const shouldShow = linkShows || unseenLabel !== null;
             if (this.isScrollDebugging() && this.lastContinueLinkDecision() !== shouldShow) {
                 // Gated FIRST, and built entirely from the snapshot in hand —
                 // no reads. Logs only decision CHANGES, so a slow-to-appear
@@ -1117,6 +1553,21 @@
         return this;
     }
 
+    /**
+     * @description Whether "Continue to the latest" shows: only once the reader
+     * has scrolled up since they were last following, never at the bottom, and
+     * only when there is more than a screen of content. New content arriving
+     * below never shows it by itself.
+     * @param {Object} geometry
+     * @returns {Boolean}
+     * @category UI
+     */
+    linkShowsForGeometry (geometry) {
+        return this.hasScrolledUpSinceFollowing()
+            && !this.isAtBottomForGeometry(geometry)
+            && geometry.naturalHeight > geometry.clientHeight;
+    }
+
     // --- anchor scroll ---
 
     /**
@@ -1129,52 +1580,81 @@
      * @category Scrolling
      */
     anchorOnSubview (aSubview) {
-        if (aSubview) {
-            this.applyAnchorPadding();
-            const offsetTop = aSubview.element().offsetTop; // read once
-            const wrote = this.programmaticScrollTo(offsetTop);
-            if (this.isScrollDebugging()) {
-                // Gated, and built from values already in hand. Ungated, this log
-                // measured offsetTop AGAIN plus scrollTop, scrollHeight and
-                // clientHeight — four reads immediately after the scrollTop write
-                // above, which forces synchronous layout every time a message is
-                // anchored.
-                console.log("[ScrollDebug] " + this.svTypeId() + ".anchorOnSubview(" + aSubview.svTypeId() + ")" +
-                    " offsetTop " + offsetTop + " -> scrollTop " + wrote);
-            }
-            if (aSubview.node && aSubview.node()) {
-                this.setViewportRefNode(aSubview.node());
-                this.setViewportRefOffset(0);
-            }
-        } else {
+        this.setIsFollowing(true);
+        this.setHasScrolledUpSinceFollowing(false);
+        this.setScrollIntent("preserve");
+        if (!aSubview) {
+            this.setIsAnchored(true);
             this.programmaticScrollTo(0);
             this.setViewportRefNode(null);
+            this.updateScrollToBottomButton();
+            return this;
         }
+        const node = aSubview.node ? aSubview.node() : null;
+        this.setAnchorNode(node);
         this.setIsAnchored(true);
-        this.setScrollIntent("preserve");
-        this.updateScrollToBottomButton();
+        this.setPendingAnchorNode(null);
+        // read once, then write: the runway first, so the target is reachable
+        const geometry = this.scrollGeometry();
+        const offsetTop = aSubview.element().offsetTop;
+        const g = this.applyRunwayPadding(geometry, offsetTop, null);
+        if (node) {
+            this.setViewportRefNode(node);
+            this.setViewportRefOffset(0);
+        }
+        SvScrollTrace.shared().record("anchor", { node: node ? node.svType() : null, top: Math.round(offsetTop), from: Math.round(g.scrollTop), h: this.isTracing() ? aSubview.element().offsetHeight : null });
+        this.moveToAnchor(offsetTop, g);
+        if (this.isScrollDebugging()) {
+            // Gated, and built from values already in hand.
+            console.log("[ScrollDebug] " + this.svTypeId() + ".anchorOnSubview(" + aSubview.svTypeId() + ")" +
+                " offsetTop " + offsetTop + " from scrollTop " + g.scrollTop);
+        }
+        this.updateScrollToBottomButtonForGeometry(Object.assign({}, g, { scrollTop: offsetTop }));
         return this;
     }
 
     /**
-     * @description Adds bottom padding equal to the viewport height so a
-     * tile near the end of the content can be scrolled to the viewport top.
-     * @returns {SvScrollView} The SvScrollView instance.
+     * @description The one move a send makes: a short glide, or a jump when the
+     * message is more than two screens away (a glide that long reads as a
+     * blur) or when sends should not glide (sendGlides()).
+     * @param {Number} target - the anchored tile's top.
+     * @param {Object} geometry - after the runway was applied.
+     * @returns {SvScrollView}
      * @category Scrolling
      */
-    applyAnchorPadding () {
-        const contentView = this.contentView();
-        if (contentView) {
-            this.setAnchorPaddingPx(this.element().clientHeight);
+    moveToAnchor (target, geometry) {
+        const far = Math.abs(target - geometry.scrollTop) > 2 * geometry.clientHeight;
+        if (far || !this.sendGlides()) {
+            this.setGlide(null);
+            this.programmaticScrollTo(target, geometry);
+        } else {
+            this.glideTo(target, this.sendGlideMs(), geometry.scrollTop);
         }
         return this;
     }
 
     /**
-     * @description Disengages anchor mode without moving the viewport:
-     * shrinks the anchor padding to the minimum that avoids a scrollTop
-     * clamp, then keeps preserving the user's position. Called when the
-     * anchored exchange's response completes.
+     * @description Whether a send glides to the top (true) or snaps there.
+     * @returns {Boolean}
+     * @category Configuration
+     */
+    sendGlides () {
+        return true;
+    }
+
+    /**
+     * @description How long the send glide takes.
+     * @returns {Number} ms
+     * @category Configuration
+     */
+    sendGlideMs () {
+        return 320;
+    }
+
+    /**
+     * @description Disengages anchor mode without moving the viewport: the
+     * runway is no longer sized to hold the anchor, only to keep what is on
+     * screen. Called when the anchored exchange's response completes.
      * @returns {SvScrollView} The SvScrollView instance.
      * @category Scrolling
      */
@@ -1182,37 +1662,19 @@
         if (!this.isAnchored()) {
             return this;
         }
+        SvScrollTrace.shared().record("release", {});
         if (this.isScrollDebugging()) {
             console.log("[ScrollDebug] " + this.svTypeId() + ".releaseAnchor() scrollTop " + this.element().scrollTop);
         }
         this.setIsAnchored(false);
-        this.reduceAnchorPaddingSafely();
+        this.setAnchorNode(null);
         // Stays "preserve" even at the bottom: pinning here made late content
         // (an image finishing, a roll's follow-up narration) move the viewport.
-        this.updateScrollToBottomButton();
-        return this;
-    }
-
-    /**
-     * @description Shrinks the anchor padding to the minimum that keeps the
-     * current scrollTop valid — clearing it outright could clamp scrollTop
-     * and visibly yank the viewport. Any remainder is cleared when the user
-     * next reaches the bottom (pinToBottom).
-     * @returns {SvScrollView} The SvScrollView instance.
-     * @category Scrolling
-     */
-    reduceAnchorPaddingSafely () {
-        const contentView = this.contentView();
-        const currentPadding = this.anchorPaddingPx();
-        if (!contentView || currentPadding === 0) {
-            return this;
-        }
-        const e = this.element();
-        const naturalHeight = e.scrollHeight - currentPadding;
-        const needed = Math.max(0, (e.scrollTop + e.clientHeight) - naturalHeight);
-        if (needed < currentPadding) {
-            this.setAnchorPaddingPx(needed);
-        }
+        // The next pass drops the runway to the blank still on screen; it is not
+        // sized here, in the completion tick, where the completion's own layout
+        // change (the streaming dots going) had not landed and the browser
+        // clamped scrollTop by their height.
+        this.applyScrollIntent();
         return this;
     }
 

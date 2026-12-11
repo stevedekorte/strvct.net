@@ -296,6 +296,7 @@
         this.setShouldStore(true);
         this.setShouldStoreSubnodes(false);
         this.setCanDelete(false);
+        this.addProtocol(SvReaderAttentionProtocol);
     }
 
     /**
@@ -955,6 +956,38 @@
    */
     speakerName () {
         return this.key();
+    }
+
+    /**
+   * @description Whether this message waits for the reader to act
+   * (SvReaderAttentionProtocol); a plain message does not.
+   * @returns {Boolean}
+   * @category Attention
+   */
+    nodeAsksForReaderAction () {
+        return false;
+    }
+
+    /**
+   * @description Whether this message is the same as another (SvReaderAttentionProtocol):
+   * the same message id, so the host's copy that replaced a client's local
+   * echo keeps the echo's pin and reading position.
+   * @param {Object} aNode
+   * @returns {Boolean}
+   * @category Attention
+   */
+    nodeIsSameItemAs (aNode) {
+        return aNode === this || (!!aNode && aNode.isKindOf(SvConversationMessage) && aNode.messageId() === this.messageId());
+    }
+
+    /**
+   * @description The line shown while this message is off screen
+   * (SvReaderAttentionProtocol); a plain message has none.
+   * @returns {String|null}
+   * @category Attention
+   */
+    nodeUnseenLabel () {
+        return null;
     }
 
     /**

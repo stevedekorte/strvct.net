@@ -44,6 +44,37 @@
             const slot = this.newSlot("scrollView", null);
             slot.setSlotType("SvScrollView");
         }
+
+        /**
+         * @member {SvDomView} unseenRowView - A second label row above the link,
+         * in the link's own treatment, saying what arrived off screen ("Roll
+         * requested"). Hidden when there is nothing to say.
+         * @category UI
+         */
+        {
+            const slot = this.newSlot("unseenRowView", null);
+            slot.setSlotType("SvDomView");
+        }
+
+        /**
+         * @member {String} unseenLabel - The unseen row's text, or null.
+         * @category UI
+         */
+        {
+            const slot = this.newSlot("unseenLabel", null);
+            slot.setSlotType("String");
+            slot.setAllowsNullValue(true);
+        }
+
+        /**
+         * @member {Boolean} showsLink - Whether the link row shows (the strip can
+         * show the unseen row alone).
+         * @category UI
+         */
+        {
+            const slot = this.newSlot("showsLink", true);
+            slot.setSlotType("Boolean");
+        }
     }
 
     /**
@@ -81,8 +112,34 @@
         this.setOpacity(0);
         this.setTransition("opacity 180ms ease");
 
-        // The centered link: italic label + the reference mock's thin
-        // stemmed down-arrow (stroke follows the link color via currentColor).
+        // A line above the link for what arrived off screen, in the same
+        // treatment (one helper builds both rows, so they cannot drift apart).
+        const unseenRow = this.newLabelRow("");
+        unseenRow.setPaddingBottom("2px");
+        unseenRow.setDisplay("none");
+        this.setUnseenRowView(unseenRow);
+        this.addSubview(unseenRow);
+
+        const row = this.newLabelRow("Continue to the latest");
+        this.setLabelRowView(row);
+        this.addSubview(row);
+
+        this.addDefaultTapGesture();
+
+        // Start hidden
+        this.hideButton();
+
+        return this;
+    }
+
+    /**
+     * @description A centered label row: italic label + the reference mock's thin
+     * stemmed down-arrow (stroke follows the link color via currentColor).
+     * @param {String} label - plain text
+     * @returns {SvDomView}
+     * @category UI
+     */
+    newLabelRow (label) {
         const row = SvDomView.clone();
         row.setDisplay("flex");
         row.setAlignItems("center");
@@ -96,19 +153,85 @@
         row.setCursor("pointer");
         row.setPaddingBottom("10px");
         row.turnOffUserSelect();
-        row.setInnerHtml(
-            "<span style=\"font-style: italic; pointer-events: none;\">Continue to the latest</span>"
+        row.setInnerHtml(this.labelRowHtml(label));
+        return row;
+    }
+
+    /**
+     * @description A label row's markup.
+     * @param {String} label - plain text (escaped here)
+     * @returns {String}
+     * @category UI
+     */
+    labelRowHtml (label) {
+        return "<span style=\"font-style: italic; pointer-events: none;\">" + String(label).escapeHtml() + "</span>"
             + "<svg width=\"13\" height=\"13\" viewBox=\"0 0 13 13\" fill=\"none\" style=\"pointer-events: none;\">"
             + "<path d=\"M6.5 2 v8 M3 7 l3.5 3.5 L10 7\" stroke=\"currentColor\" stroke-width=\"1.4\""
-            + " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>");
-        this.setLabelRowView(row);
-        this.addSubview(row);
+            + " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+    }
 
-        this.addDefaultTapGesture();
+    /**
+     * @description The strip's height (what it can cover at the bottom).
+     * @returns {Number} px
+     * @category UI
+     */
+    stripHeightPx () {
+        return 104;
+    }
 
-        // Start hidden
-        this.hideButton();
+    /**
+     * @description Sets the unseen row's text (null hides it). Writes only when
+     * it changes.
+     * @param {String|null} label
+     * @returns {SvScrollToBottomButton}
+     * @category UI
+     */
+    displayUnseenLabel (label) {
+        if (label === this.unseenLabel()) {
+            return this;
+        }
+        this.setUnseenLabel(label);
+        const row = this.unseenRowView();
+        if (row) {
+            if (label) {
+                row.setInnerHtml(this.labelRowHtml(label));
+            }
+            row.setDisplay(label ? "flex" : "none");
+        }
+        this.syncRowPadding();
+        return this;
+    }
 
+    /**
+     * @description Shows or hides the link row (the unseen row can show alone,
+     * e.g. at the bottom, where the link never shows).
+     * @param {Boolean} aBool
+     * @returns {SvScrollToBottomButton}
+     * @category UI
+     */
+    displayLink (aBool) {
+        if (aBool === this.showsLink()) {
+            return this;
+        }
+        this.setShowsLink(aBool);
+        if (this.labelRowView()) {
+            this.labelRowView().setDisplay(aBool ? "flex" : "none");
+        }
+        this.syncRowPadding();
+        return this;
+    }
+
+    /**
+     * @description Alone in the strip, the unseen row sits where the link label
+     * sits (10px from the bottom); above the link, 2px from it.
+     * @returns {SvScrollToBottomButton}
+     * @category UI
+     */
+    syncRowPadding () {
+        const row = this.unseenRowView();
+        if (row) {
+            row.setPaddingBottom(this.showsLink() ? "2px" : "10px");
+        }
         return this;
     }
 
@@ -120,6 +243,7 @@
     showButton () {
         this.setOpacity(1);
         this.labelRowView().setPointerEvents("auto");
+        this.unseenRowView().setPointerEvents("auto");
         return this;
     }
 
@@ -131,6 +255,9 @@
     hideButton () {
         this.setOpacity(0);
         this.labelRowView().setPointerEvents("none");
+        if (this.unseenRowView()) {
+            this.unseenRowView().setPointerEvents("none");
+        }
         return this;
     }
 
@@ -140,7 +267,7 @@
      * @category Visibility
      */
     isButtonVisible () {
-        return this.opacity() !== 0;
+        return Number(this.opacity()) > 0; // opacity() is the inline CSS string ("0"), never the number 0
     }
 
     /**
@@ -152,7 +279,13 @@
     onTapComplete (aGesture) {
         const sv = this.scrollView();
         if (sv) {
-            sv.scrollToBottomSmooth();
+            const event = aGesture.beginEvent(); // the tap's down event (a gesture recognizer's slot)
+            const onUnseen = !!event && this.unseenRowView().element().contains(event.target);
+            if (onUnseen) {
+                sv.revealFirstUnseen();
+            } else {
+                sv.scrollToBottomSmooth();
+            }
         }
         return false;
     }

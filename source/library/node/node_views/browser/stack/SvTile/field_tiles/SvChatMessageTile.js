@@ -30,6 +30,10 @@
             slot.setSlotType("Boolean");
         }
         {
+            const slot = this.newSlot("isProgressCompacted", false); // hidden once passed: a reply that only ever showed a working line
+            slot.setSlotType("Boolean");
+        }
+        {
             const slot = this.newSlot("progressCompactObserver", null);
             slot.setSlotType("IntersectionObserver");
             slot.setAllowsNullValue(true);
@@ -769,6 +773,7 @@
     }
 
     revealHiddenTileForDebug () {
+        this.setIsProgressCompacted(false);
         this.disconnectProgressCompactObserver();
         this.unhideDisplay();
         this.progressTags().forEach(el => {
@@ -819,6 +824,26 @@
         return this;
     }
 
+    /**
+     * @description A compacted tile (a reply that only ever showed a working
+     * line, hidden once the reader passed it) stays hidden across syncs until
+     * it has something to read. SvTile.syncFromNode() sets the display from
+     * nodeIsVisible() on every sync, which showed it again, and the
+     * compaction hid it again a pass later, or 250 ms later in a user-input
+     * session: every compacted tile above the view reappeared for a moment
+     * whenever a new message re-synced the list, so the text on screen
+     * lurched and came back (2026-12-11, traced on dev: 576 px at a Roll tap).
+     * Reads only the tile's DOM text, no geometry.
+     * @returns {Boolean}
+     * @category Progress
+     */
+    nodeIsVisible () {
+        if (this.isProgressCompacted() && !this.hasStickyUserFacingContent()) {
+            return false;
+        }
+        return super.nodeIsVisible();
+    }
+
     tileIsFullyAboveScrollView () {
         const root = this.scrollView() ? this.scrollView().element() : null;
         const tileEl = this.element();
@@ -837,6 +862,7 @@
             el.style.display = "none";
         });
         if (!this.hasStickyUserFacingContent() && this.visibleProgressTags().length === 0) {
+            this.setIsProgressCompacted(true);
             this.hideDisplay();
         }
         return this.disconnectProgressCompactObserver();

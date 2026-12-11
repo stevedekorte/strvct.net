@@ -9,11 +9,13 @@
  * @extends SvScrollView
  * @classdesc Following a reveal: content that appears piece by piece (a
  * response shown as far as it has been spoken) asks to keep its newest piece
- * in view. The view scrolls just enough to show that piece's bottom — never
- * so far that its top leaves the viewport — and only while the reader is
- * with it: a piece that starts well below the viewport means the reader has
- * scrolled away to read something else, so nothing moves until they come
- * back down to it. A scroll gesture in progress is never fought.
+ * in view. While the reader is following (SvScrollView.isFollowing), the view
+ * glides just enough to show that piece above the continue strip, never so
+ * far that the piece's top leaves the viewport, and never past the natural
+ * end of the content (the end's own inset already clears the strip). A
+ * reader who has scrolled away is never pulled back: following is a state the
+ * reader leaves with any scroll, not a guess from where the piece is. A
+ * scroll gesture in progress is never fought.
  *
  * Measures once per animation frame, in a read-then-write pass, after the
  * caller's DOM writes have landed.
@@ -42,6 +44,9 @@
      * @category Following
      */
     keepElementInView (element) {
+        if (!this.isFollowing() || !this.followsReveals()) {
+            return this;
+        }
         const isPending = this.followedElement() !== null;
         this.setFollowedElement(element);
         if (!isPending) {
@@ -59,14 +64,34 @@
     followNow () {
         const element = this.followedElement();
         this.setFollowedElement(null);
-        if (!element || !element.isConnected || !this.sticksToBottom() || this.isInUserScrollSession()) {
+        if (!element || !element.isConnected || !this.sticksToBottom() || !this.isFollowing() || this.isInUserScrollSession()) {
             return this;
         }
-        const target = this.followTargetFor(this.followGeometry(element));
+        const f = this.followGeometry(element);
+        const target = this.followTargetFor(f);
         if (target !== null) {
-            this.scrollToFollow(target);
+            this.glideTo(target, this.followGlideMs(), f.scrollTop);
         }
         return this;
+    }
+
+    /**
+     * @description Whether reveals are followed at all (a hook: false where
+     * nothing should move the view by itself).
+     * @returns {Boolean}
+     * @category Following
+     */
+    followsReveals () {
+        return true;
+    }
+
+    /**
+     * @description How long a follow step's glide takes.
+     * @returns {Number} ms
+     * @category Following
+     */
+    followGlideMs () {
+        return 450;
     }
 
     /**
@@ -93,26 +118,15 @@
      */
     followTargetFor (f) {
         const margin = this.followMarginPx();
+        const clearance = this.stripClearancePx() + margin;
         const viewBottom = f.scrollTop + f.clientHeight;
-        if (f.height === 0 || f.bottom + margin <= viewBottom || f.top > viewBottom + this.followSlackPx()) {
+        if (f.height === 0 || f.bottom + clearance <= viewBottom) {
             return null;
         }
-        const target = Math.min(f.bottom + margin - f.clientHeight, f.top - margin); // its top stays in view
-        return target > f.scrollTop ? target : null; // following only ever moves down
-    }
-
-    /**
-     * @description Scrolls smoothly to the target and makes it the reading
-     * position "preserve" intent holds.
-     * @param {Number} target
-     * @returns {SvScrollView}
-     * @category Following
-     */
-    scrollToFollow (target) {
-        this.deriveViewportRef({ scrollTop: target });
-        this.pendingProgrammaticScrolls().push({ top: target, at: performance.now() });
-        this.element().scrollTo({ top: target, behavior: "smooth" });
-        return this;
+        const target = Math.min(f.bottom + clearance - f.clientHeight, // above the strip
+            f.top - margin,                                             // its top stays in view
+            f.naturalHeight - f.clientHeight);                          // never past the natural end
+        return target > f.scrollTop + 0.5 ? target : null; // following only ever moves down
     }
 
     /**
@@ -122,17 +136,6 @@
      */
     followMarginPx () {
         return 24;
-    }
-
-    /**
-     * @description How far below the viewport a new piece may start and
-     * still be followed: about two lines. Farther means the reader has
-     * scrolled up to something else.
-     * @returns {Number} px
-     * @category Following
-     */
-    followSlackPx () {
-        return 64;
     }
 
 }.initThisCategory());
