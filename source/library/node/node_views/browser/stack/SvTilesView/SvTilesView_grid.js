@@ -223,13 +223,21 @@
                 align-content: start;
                 gap: var(--sv-grid-gap);
             }
-            /* a grid of choices (a picker): the space between its cells also
-               runs around its inner edge, so the edge cells' highlights sit
-               as far from the border as from each other */
+            /* a grid of choices (a picker) is ruled like a paper calendar:
+               cells share 1px lines, with a margin around the whole. Each
+               cell draws its right and bottom lines inside itself and its top
+               and left lines just outside, onto its neighbor's inside line,
+               so every line is 1px and the outer edge is closed. The color is
+               the theme's hairline unless it names a rule for these grids. */
             .SvGridTiles[role="listbox"] {
-                gap: var(--sv-option-grid-gap, 6px);
-                padding: var(--sv-option-grid-gap, 6px) !important;
+                gap: 0;
+                padding: var(--sv-option-grid-margin, 6px) !important;
                 box-sizing: border-box;
+            }
+            .SvGridTiles[role="listbox"] > [role="option"] {
+                box-shadow:
+                    inset -1px -1px 0 0 var(--sv-option-grid-rule, var(--sv-hairline, rgba(128, 128, 128, 0.35))),
+                    -1px -1px 0 0 var(--sv-option-grid-rule, var(--sv-hairline, rgba(128, 128, 128, 0.35)));
             }
             /* a fixed row length: exactly that many equal columns */
             .SvGridTiles.SvGridTilesFixed {
