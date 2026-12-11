@@ -413,6 +413,7 @@
 
         // Accessibility: each nav column is a region with its own content
         this.setAriaRole("region");
+        this.setAttribute(SvSelectionBoundary.attributeName(), ""); // a text selection stays inside it (tiles inside are boundaries too)
 
         return this;
     }

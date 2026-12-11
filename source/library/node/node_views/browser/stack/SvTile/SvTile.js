@@ -389,6 +389,7 @@
         // Accessibility: make tiles focusable and declare role
         this.element().tabIndex = -1;
         this.setAriaRole("link");
+        this.setAttribute(SvSelectionBoundary.attributeName(), ""); // a text selection stays inside one tile
 
         return this;
     }

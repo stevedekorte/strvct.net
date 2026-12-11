@@ -1296,8 +1296,25 @@
 
         this.setDidBegin(true);
         this.setBeginEvent(this.currentEvent());
+        this.clearTextSelection(); // a drag moves something; what it selected on the way is not a selection
         this.sendDelegateMessage(this.beginMessage());
         SvGestureManager.shared().addBegunGesture(this);
+        return this;
+    }
+
+    /**
+     * @description Clears the page's text selection (in a browser): the
+     * pointer moved before the gesture began, and the browser took that as
+     * selecting text.
+     * @category Gesture Control
+     */
+    clearTextSelection () {
+        if (typeof document !== "undefined" && document.getSelection) {
+            const selection = document.getSelection();
+            if (selection && !selection.isCollapsed) {
+                selection.removeAllRanges();
+            }
+        }
         return this;
     }
 
