@@ -6,9 +6,9 @@
  * Headless test: the weekday-of-month picker (Plans/Calendar Views, step 4).
  *
  * - a slot names SvWeekdayOfMonthField and Slot.newInspectorField makes one;
- * - its two grids: which (1st … 4th, Last, five to a row) and the weekday
- *   (seven to a row, Monday first unless firstWeekday says otherwise);
- * - a pick in either grid writes the slot's iCalendar BYDAY value ("1SA"),
+ * - its two lists: which (First … Last) and the weekday
+ *   (Monday first unless firstWeekday says otherwise);
+ * - a pick in either list writes the slot's iCalendar BYDAY value ("1SA"),
  *   keeping the other part; a change of the slot moves both picks, with no
  *   rebuild;
  * - the summary ("First Saturday", "Last Friday") and which values are valid.
@@ -79,17 +79,17 @@ async function main () {
     const event = TestWeekdayEvent.clone();
     const field = fieldFor(event);
     check(field.svType() === "SvWeekdayOfMonthField", "newInspectorField makes an SvWeekdayOfMonthField");
-    check(field.nodeCanNavInto() === true, "it opens to its grids");
+    check(field.nodeCanNavInto() === true, "it opens to its lists");
     check(field.subtitle() === "First Saturday", "its summary is the slot's value: First Saturday");
 
-    console.log("\nIts two grids");
+    console.log("\nIts two lists");
     const [which, weekday] = field.subnodes();
-    check(field.subnodes().length === 2 && which === field.ordinalOptions() && weekday === field.weekdayOptions(), "two grids: which, and the weekday");
-    check(which.nodeChildrenLayout() === "grid" && which.nodeChildrenGridColumnCount() === 5, "which: a grid, five to a row");
-    check(which.subnodes().map(sn => sn.title()).join() === "1st,2nd,3rd,4th,Last", "cells 1st, 2nd, 3rd, 4th, Last");
+    check(field.subnodes().length === 2 && which === field.ordinalOptions() && weekday === field.weekdayOptions(), "two lists: which, and the weekday");
+    check(which.nodeChildrenLayout() === "column" && weekday.nodeChildrenLayout() === "column", "both are plain lists, not grids");
+    check(which.subnodes().map(sn => sn.title()).join() === "First,Second,Third,Fourth,Last", "which: First, Second, Third, Fourth, Last");
     check(which.subnodes().map(sn => sn.value()).join() === "1,2,3,4,-1", "valued 1 to 4 and -1");
-    check(weekday.nodeChildrenGridColumnCount() === 7 && weekday.subnodes().length === 7, "the weekday: seven to a row");
-    check(weekday.subnodes()[0].title() === "Mon" && weekday.subnodes()[6].value() === "SU", "Mon first by default, Sun (SU) last");
+    check(weekday.subnodes().length === 7, "the weekday: seven options");
+    check(weekday.subnodes()[0].title() === "Monday" && weekday.subnodes()[6].value() === "SU", "full names, Monday first by default, Sunday (SU) last");
     check(which.nodeChildrenAriaRole() === "listbox" && weekday.nodeChildrenAriaRole() === "listbox", "both are listboxes");
     check(picked(which) === "1" && picked(weekday) === "SA", "the slot's parts are picked");
 
@@ -101,7 +101,7 @@ async function main () {
     weekdayCells[4].toggle();
     check(event.weekdayOfMonth() === "-1FR", "picking Friday writes -1FR");
     check(field.subtitle() === "Last Friday", "the summary reads Last Friday");
-    check(picked(which) === "-1" && picked(weekday) === "FR", "each grid has one pick");
+    check(picked(which) === "-1" && picked(weekday) === "FR", "each list has one pick");
 
     console.log("\nA change of the slot moves both picks in place");
     event.setWeekdayOfMonth("3TU");

@@ -17,9 +17,9 @@
  * SA or SU. The value is the only state: the field reads and writes its
  * two parts through the slot.
  *
- * The picker is two options grids, each the shared options grid with its
- * own items: which (1st … 4th, Last, five to a row) and the weekday (seven to
- * a row, starting on firstWeekday). Both target this field, which answers
+ * The picker is two plain options lists, in full words: which (First …
+ * Fourth, Last) and the weekday (starting on firstWeekday). Short lists
+ * read better as lists than as grids, whose cells clipped the names. Both target this field, which answers
  * ordinal()/setOrdinal() and weekday()/setWeekday() from the slot's value.
  * Picking one part while the value is unset takes the other part's first
  * item. The summary reads "First Saturday", translated at the model→view
@@ -38,29 +38,26 @@
     }
 
     /**
-     * @description The ordinals: 1 to 4, and -1 for the last. Each has a
-     * short label for its cell ("2nd") and a name for the summary
-     * ("Second").
+     * @description The ordinals: 1 to 4, and -1 for the last, labeled
+     * "First" to "Fourth" and "Last".
      * @returns {Array<Object>}
      * @category Values
      */
     static ordinalItems () {
-        const names = ["First", "Second", "Third", "Fourth", "Last"];
-        const labels = ["1st", "2nd", "3rd", "4th", "Last"];
+        const labels = ["First", "Second", "Third", "Fourth", "Last"];
         const values = [1, 2, 3, 4, -1];
-        return values.map((value, i) => ({ label: labels[i], name: names[i], subtitle: null, value: value }));
+        return values.map((value, i) => ({ label: labels[i], subtitle: null, value: value }));
     }
 
     /**
-     * @description The weekdays in iCalendar order (Monday first). Each has
-     * a short label for its cell ("Sat") and a name for the summary
-     * ("Saturday").
+     * @description The weekdays in iCalendar order (Monday first), labeled
+     * with their full names.
      * @returns {Array<Object>}
      * @category Values
      */
     static weekdayItems () {
         const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-        return names.map(name => ({ label: name.slice(0, 3), name: name, subtitle: null, value: name.slice(0, 2).toUpperCase() }));
+        return names.map(name => ({ label: name, subtitle: null, value: name.slice(0, 2).toUpperCase() }));
     }
 
     /**
@@ -123,13 +120,13 @@
         if (!parts) {
             return null;
         }
-        const name = (items, value) => items.find(item => item.value === value).name;
-        return name(this.ordinalItems(), parts.ordinal) + " " + name(this.weekdayItems(), parts.weekday);
+        const label = (items, value) => items.find(item => item.value === value).label;
+        return label(this.ordinalItems(), parts.ordinal) + " " + label(this.weekdayItems(), parts.weekday);
     }
 
     initPrototypeSlots () {
         /**
-         * @member {String} firstWeekday - the weekday the weekday grid
+         * @member {String} firstWeekday - the weekday the weekday list
          * starts on: "MO" (iCalendar's default week start) unless the app
          * sets its locale's ("SU"). Configuration, not stored.
          * @category Configuration
@@ -142,7 +139,7 @@
         }
 
         /**
-         * @member {SvOptionsNode} ordinalOptions - the "which" grid. Not
+         * @member {SvOptionsNode} ordinalOptions - the "which" list. Not
          * stored: made with the field.
          * @category Picker
          */
@@ -154,7 +151,7 @@
         }
 
         /**
-         * @member {SvOptionsNode} weekdayOptions - the weekday grid. Not
+         * @member {SvOptionsNode} weekdayOptions - the weekday list. Not
          * stored: made with the field.
          * @category Picker
          */
@@ -186,7 +183,7 @@
     }
 
     /**
-     * @description Makes the two grids, each targeting this field.
+     * @description Makes the two lists, each targeting this field.
      * @returns {SvWeekdayOfMonthField}
      * @category Picker
      */
@@ -199,7 +196,7 @@
     }
 
     /**
-     * @description One options grid, a row of its items, picking one.
+     * @description One options list of its items, picking one.
      * @param {String} key - its label
      * @param {String} valueMethod - the part of this field it picks
      * @param {Array<Object>} items
@@ -213,8 +210,6 @@
         picker.setKey(key);
         picker.setValidItems(items);
         picker.setAllowsMultiplePicks(false);
-        picker.setChildrenLayout("grid");
-        picker.setChildrenGridColumnCount(items.length);
         picker.setNodeSubtitleIsChildrenSummary(true);
         picker.setNodeCanAddSubnode(false);
         picker.setNodeCanReorderSubnodes(false);
@@ -234,7 +229,7 @@
     }
 
     /**
-     * @description Reorders the weekday grid when the week start changes.
+     * @description Reorders the weekday list when the week start changes.
      * @category Picker
      */
     didUpdateSlotFirstWeekday () {
@@ -320,7 +315,7 @@
     // --- syncing and the summary ---
 
     /**
-     * @description Moves both grids' picks to the slot's value. Posts no
+     * @description Moves both lists' picks to the slot's value. Posts no
      * update of its own: this field is a subnode of its target, so an update
      * here would bubble to the target and come back as another sync.
      * @returns {SvWeekdayOfMonthField}
@@ -333,7 +328,7 @@
     }
 
     /**
-     * @description Builds the grids' cells when the field is first shown.
+     * @description Builds the lists' options when the field is first shown.
      * @category Syncing
      */
     prepareForFirstAccess () {
@@ -375,7 +370,7 @@
 
     /**
      * @description A picker reads as its choice in a document, never as its
-     * grids.
+     * lists.
      * @returns {Boolean}
      * @category Layout
      */
