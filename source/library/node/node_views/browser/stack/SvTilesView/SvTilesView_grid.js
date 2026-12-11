@@ -336,14 +336,20 @@
                 background-color: var(--sv-selection-active-bg) !important;
                 color: var(--sv-text-selected, inherit) !important;
             }
-            /* the keyboard cursor is not a pick: a tile's selection would
-               fill it with the pick's color (two cells looked picked), so in
-               a grid of choices the cursor is a ring, shown only where it is
-               not on the pick */
+            /* the outline means one thing: the keyboard cursor is here. The
+               cursor's tile takes focus, and :focus-visible holds only when
+               the keyboard moved it (arrow keys), not after a click or tap,
+               so the outline follows the arrows onto every cell, the pick
+               included, and a tap leaves none. A tile's selection would also
+               fill the cursor with the pick's color (two cells looked
+               picked), so that fill is removed here. */
             .SvGridTiles > [role="option"] > .TileContentView {
                 background-color: transparent !important;
             }
-            .SvGridTiles > [role="option"][aria-current="true"]:not([aria-selected="true"]) {
+            .SvGridTiles > [role="option"]:focus {
+                outline: none;
+            }
+            .SvGridTiles > [role="option"]:focus-visible {
                 outline: 1px solid var(--sv-focus-ring-color, currentColor) !important;
                 outline-offset: -1px;
             }
