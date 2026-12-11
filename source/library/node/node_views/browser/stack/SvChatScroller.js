@@ -381,7 +381,8 @@
 
     /**
      * @description The tile showing at content position y (the viewport
-     * top), and its top, searching up from the last tile: the reader is
+     * top), or the first one below it when y falls in the gap between two
+     * tiles, and its top; searching up from the last tile: the reader is
      * usually near the end.
      * @param {Object} g - measure(), taken at the current scroll position
      * @param {Number} y
@@ -390,14 +391,16 @@
      */
     tileAt (g, y) {
         const tiles = this.host().tileElements();
+        let below = null;
         for (let i = tiles.length - 1; i >= 0; i--) {
             const r = tiles[i].getBoundingClientRect();
             const top = r.top - g.viewTop + g.top;
             if (r.height > 0 && top <= y) {
-                return top + r.height > y ? { element: tiles[i], top: top } : null;
+                return top + r.height > y ? { element: tiles[i], top: top } : below;
             }
+            below = r.height > 0 ? { element: tiles[i], top: top } : below;
         }
-        return null;
+        return below;
     }
 
     // --- the layout pass ---

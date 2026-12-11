@@ -26,6 +26,10 @@
             slot.setSlotType("Boolean");
         }
         {
+            const slot = this.newSlot("isCompacted", false); // hidden as a working-line-only reply scrolled past; stays hidden until it has story text
+            slot.setSlotType("Boolean");
+        }
+        {
             const slot = this.newSlot("progressCompactObserver", null);
             slot.setSlotType("IntersectionObserver");
             slot.setAllowsNullValue(true);
@@ -383,6 +387,7 @@
         if (node && node.isComplete) {
             this.setAttribute("data-complete", node.isComplete() ? "true" : "false");
         }
+        this.keepCompacted(); // before super's sync, which shows the tile unless nodeIsVisible() says no
         super.syncFromNode(); // This now includes syncDotsFromNode
         this.syncDisclosure(); // after the value merged in this sync's content
         if (node && node.isComplete && !node.valueIsComplete) {
@@ -727,7 +732,7 @@
         if (this.isChatDebugMode()) {
             return this.revealHiddenTileForDebug();
         }
-        if (!this.needsEmptyTileWatch()) {
+        if (this.isCompacted() || !this.needsEmptyTileWatch()) {
             return this;
         }
         if (this.progressCompactObserver()) {
@@ -738,6 +743,7 @@
 
     revealHiddenTileForDebug () {
         this.disconnectProgressCompactObserver();
+        this.setIsCompacted(false);
         this.unhideDisplay();
         this.progressTags().forEach(el => {
             if (el.dataset.exit === "1") {
@@ -796,6 +802,32 @@
         return tileEl.getBoundingClientRect().bottom < root.getBoundingClientRect().top - 1;
     }
 
+    /**
+     * @description A compacted working-line-only reply counts as not
+     * visible, so SvTile.syncFromNode() keeps it hidden. Before, every sync
+     * showed it again until compaction re-hid it (250 ms later during a tap
+     * or scroll): a block above the view flashing in and out, behind Dean's
+     * roll that "jumps way up then back".
+     * @returns {Boolean}
+     * @category Progress
+     */
+    nodeIsVisible () {
+        return !this.isCompacted() && super.nodeIsVisible();
+    }
+
+    /**
+     * @description A compacted reply stays compacted until it has story
+     * text of its own; then it shows, as any content does.
+     * @returns {SvChatMessageTile}
+     * @category Progress
+     */
+    keepCompacted () {
+        if (this.isCompacted() && this.hasStickyUserFacingContent()) {
+            this.setIsCompacted(false);
+        }
+        return this;
+    }
+
     compactFadedProgressTags () {
         if (this.isChatDebugMode()) {
             return this;
@@ -807,6 +839,7 @@
             });
             if (!this.hasStickyUserFacingContent() && this.visibleProgressTags().length === 0) {
                 this.hideDisplay();
+                this.setIsCompacted(true);
             }
         };
         const scroller = this.chatScroller();

@@ -119,7 +119,7 @@ class FakeLayout {
     }
 
     contentHeight () {
-        return this.tiles.reduce((sum, t) => sum + t.h, 0);
+        return this.tiles.reduce((sum, t) => sum + t.h + (t.gap || 0), 0);
     }
 
     scrollHeight () {
@@ -133,6 +133,7 @@ class FakeLayout {
     tileTop (tile) {
         let y = 0;
         for (const t of this.tiles) {
+            y += t.gap || 0; // a margin above the tile
             if (t === tile) {
                 return y;
             }
@@ -342,6 +343,39 @@ function writesIn (fn) {
         });
         check(seen.getBoundingClientRect().top === before, "hidden above, through willInsertAbove: the tile in view stays put");
         check(scroller.mode() === "reading", "and the mode is unchanged");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100);
+        layout.tiles.forEach(t => {
+            t.gap = 20; // margins between tiles
+        });
+        scroller.onLayoutChanged("resize");
+        scroller.onWheelEvent({ deltaY: -40 });
+        layout.top = layout.tileTop(layout.tiles[20]) - 10; // the viewport top in the gap above tile 20
+        scroller.onScrollEvent();
+        const seen = layout.tiles[20];
+        const before = seen.getBoundingClientRect().top;
+        layout.tiles[3].h = 1800; // a compacted reply shown again above
+        scroller.onLayoutChanged("resize");
+        check(seen.getBoundingClientRect().top === before, "with the viewport top in a gap between tiles, content shown again above is still compensated (0 px)");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100);
+        layout.tiles.forEach(t => {
+            t.gap = 20;
+        });
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        const seen = layout.tiles[28];
+        const before = seen.getBoundingClientRect().top; // following, at the bottom
+        const w = writesIn(() => {
+            layout.tiles[3].h = 1800; // shown again above, then hidden again
+            scroller.onLayoutChanged("resize");
+            layout.tiles[3].h = 100;
+            scroller.onLayoutChanged("resize");
+            runFrames(16);
+        });
+        check(w.length > 0 && w.every(x => /^compensate/.test(x.why)) && seen.getBoundingClientRect().top === before, "following: a tile above flashing in and out is compensated (0 px), never followed or snapped to (" + w.map(x => x.why).join(",") + ")");
     }
 
     console.log("\nsending");
