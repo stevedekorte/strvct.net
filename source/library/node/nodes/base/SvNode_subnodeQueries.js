@@ -427,6 +427,8 @@
             newNode.setValue(item.value !== undefined ? item.value : item.label);
             newNode.justSetIsPicked(item.isPicked === true);
             newNode.setNodeCanEditTitle(false);
+            newNode.setIsLabelOnly(item.isLabelOnly === true);
+            newNode.setSpansGridRow(item.spansGridRow === true);
         }
 
         if (item.subtitle) {

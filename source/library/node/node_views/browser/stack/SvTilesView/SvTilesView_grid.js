@@ -24,7 +24,16 @@
  * - Dragging a tile keeps the cells in the grid and moves a placeholder
  *   cell to where the tile would land (a list instead stacks its rows
  *   absolutely, which only works in one line).
- * - Its role stays "list": a set of things to open, not a spreadsheet.
+ * - Its role stays "list": a set of things to open, not a spreadsheet (a
+ *   node may name another with nodeChildrenAriaRole: options are a
+ *   "listbox").
+ * - A node may fix the row length with nodeChildrenGridColumnCount (Plans/
+ *   Calendar Views): exactly that many equal columns, however wide the
+ *   column. A cell whose node answers nodeSpansGridRow then fills the rest
+ *   of its row, and a node answering nodeIsLabelOnly is a label the arrow
+ *   keys pass over.
+ * - Options in a grid (role "option") show their pick as the cell's look
+ *   rather than a check mark.
  *
  * A grid in a column laid out downward (a horizontal row) is drawn as that
  * row; only a vertical column wraps.
@@ -64,6 +73,19 @@
     }
 
     /**
+     * @description The fixed number of cells a row holds, from the node's
+     * nodeChildrenGridColumnCount; 0 when the row length is not fixed (as
+     * many as fit).
+     * @returns {Number}
+     * @category Grid
+     */
+    gridColumnCountHint () {
+        const node = this.node();
+        const n = node ? node.nodeChildrenGridColumnCount() : 0;
+        return (Type.isNumber(n) && n > 0) ? Math.floor(n) : 0;
+    }
+
+    /**
      * @description Applies or removes the grid look. Runs on every sync; the
      * writes are same-value skipped.
      * @returns {SvTilesView_grid}
@@ -72,9 +94,63 @@
     syncGridLayout () {
         const isGrid = this.isGridLayout();
         SvTilesView.ensureGridCss();
+        const fixedCount = isGrid ? this.gridColumnCountHint() : 0;
         this.element().classList.toggle("SvGridTiles", isGrid);
+        this.element().classList.toggle("SvGridTilesFixed", fixedCount > 0);
         this.setCssProperty("--grid-cell-width", isGrid ? this.gridCellWidth() + "px" : null);
+        this.setCssProperty("--grid-columns", fixedCount > 0 ? String(fixedCount) : null);
         return this;
+    }
+
+    /**
+     * @description Places the cells that fill the rest of their row. Runs
+     * after the tiles are synced; only in a grid with a fixed row length,
+     * since a cell's column is then known from its index without measuring.
+     * Writes are same-value skipped.
+     * @returns {SvTilesView_grid}
+     * @category Grid
+     */
+    syncGridCells () {
+        const count = this.isGridLayout() ? this.gridColumnCountHint() : 0;
+        if (count === 0) {
+            return this;
+        }
+        this.tiles().forEach((tile, index) => {
+            const node = tile.node();
+            const spans = !!(node && node.nodeSpansGridRow());
+            tile.setCssProperty("grid-column", this.gridCellColumnFor(index, count, spans));
+        });
+        return this;
+    }
+
+    /**
+     * @description The grid-column of a cell: from its own column to the
+     * row's end if it spans, else null (placed by the grid). CSS needs both
+     * ends: an end of -1 alone just takes the last column.
+     * @param {Number} index - the cell's index among the tiles
+     * @param {Number} count - cells per row
+     * @param {Boolean} spans - whether it fills the rest of its row
+     * @returns {String|null}
+     * @category Grid
+     */
+    gridCellColumnFor (index, count, spans) {
+        if (!spans || !(count > 0)) {
+            return null;
+        }
+        return ((index % count) + 1) + " / -1";
+    }
+
+    /**
+     * @description Whether the tile at an index shows a label rather than a
+     * choice (its node answers nodeIsLabelOnly).
+     * @param {Number} index
+     * @returns {Boolean}
+     * @category Grid
+     */
+    isLabelOnlyTileAt (index) {
+        const tile = this.tiles()[index];
+        const node = tile ? tile.node() : null;
+        return !!(node && node.nodeIsLabelOnly());
     }
 
     /**
@@ -96,6 +172,10 @@
                 grid-auto-rows: min-content;
                 align-content: start;
                 gap: var(--sv-grid-gap);
+            }
+            /* a fixed row length: exactly that many equal columns */
+            .SvGridTiles.SvGridTilesFixed {
+                grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
             }
             .SvGridTiles > * {
                 width: auto !important;
@@ -120,6 +200,36 @@
             /* the whole cell is what opens: no chevron under the title */
             .SvGridTiles > [data-nav-arrow] > .TileContentView > :nth-child(3) {
                 display: none !important;
+            }
+            /* an option is a compact choice: its label centered, its pick shown
+               as its look rather than a check mark */
+            .SvGridTiles > [role="option"],
+            .SvGridTiles > [role="option"] > .TileContentView {
+                min-height: 0 !important;
+            }
+            .SvGridTiles > [role="option"] > .TileContentView {
+                padding: 0.6em 0.25em !important;
+            }
+            .SvGridTiles > [role="option"] > .TileContentView > :nth-child(2) {
+                align-items: center !important;
+            }
+            .SvGridTiles > [role="option"] > .TileContentView > :nth-child(2) > * {
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+                text-align: center;
+            }
+            .SvGridTiles > [role="option"] > .TileContentView > :nth-child(3) {
+                display: none !important;
+            }
+            .SvGridTiles > [role="option"][aria-selected="true"] {
+                background-color: var(--sv-selection-active-bg) !important;
+                color: var(--sv-text-selected, inherit) !important;
+            }
+            /* a label among choices: no surface, muted, not pressable */
+            .SvGridTiles > [data-label-only] {
+                background-color: transparent !important;
+                opacity: var(--sv-tile-muted-opacity, 0.6);
+                pointer-events: none;
             }
             .SvGridTiles .TileThumbnailView {
                 width: 100% !important;
@@ -150,7 +260,7 @@
 
     /**
      * @description Selects the tile a number of cells away, if there is
-     * one, and shows it.
+     * one and it is not a label, and shows it.
      * @param {Number} offset - cells forward (positive) or back (negative)
      * @returns {Boolean} whether a tile was selected
      * @category Grid
@@ -159,6 +269,9 @@
         const index = this.selectedTileIndex() + offset;
         if (this.selectedTileIndex() === -1 || index < 0 || index >= this.tiles().length) {
             return false;
+        }
+        if (this.isLabelOnlyTileAt(index)) {
+            return false; // a label is not a stop: stay put
         }
         this.setSelectedTileIndex(index);
         this.showSelected();

@@ -318,15 +318,28 @@
         }
     }
 
+    /**
+     * @description The role of this container of tiles: the node's
+     * nodeChildrenAriaRole (a "listbox" of options), or "list".
+     * @returns {String}
+     * @category Accessibility
+     */
+    containerAriaRole () {
+        const node = this.node();
+        return (node && node.nodeChildrenAriaRole()) || "list";
+    }
+
     syncFromNode () {
         this.syncOrientation(); // implemented in Tiles_orientation.js
         this.syncInlineLayout(); // SvTilesView_inline: a document's sections
         this.syncGridLayout(); // SvTilesView_grid: cells that wrap
         super.syncFromNode();
+        this.syncGridCells(); // SvTilesView_grid: a cell that fills its row
 
-        // Accessibility: sync label and opt-in live region from node
+        // Accessibility: sync role, label and opt-in live region from node
         const node = this.node();
         if (node) {
+            this.setAriaRole(this.containerAriaRole());
             this.setAriaLabel(this.ariaLabel());
             this.setAriaLive(this.ariaLive());
         }

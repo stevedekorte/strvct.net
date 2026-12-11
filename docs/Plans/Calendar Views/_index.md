@@ -3,7 +3,7 @@ subtitle: Conventional calendar grids for picking a day, laid out by the generic
 ---
 # Calendar Views
 
-**Status:** proposed 2026-12-09, not started; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
+**Status:** steps 1 to 3 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`); step 4 (the weekday of the month) is next. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
 
 ![A mock-up of the pickers: the day of the month, the weekday of the month, and a full date drawn as a grid on a desktop and as drill-in lists on a watch](mockup.png)
 
@@ -81,16 +81,20 @@ This is the hint rule applied: the grid hint and the role hint are requests the 
 
 ### 1. A fixed column count: `nodeChildrenGridColumnCount()`
 
-A new hint on `SvViewableNode`, read by `SvTilesView_grid`. It defaults to 0, which keeps today's "as many as fit". A positive number gives exactly that many columns of equal width (`repeat(n, 1fr)`), with `nodeChildrenTileWidth` as the narrowest a cell may get. The hint names a role (this collection has a fixed row length), not a calendar. Arrow-key navigation reads the row length from the computed columns already, so it needs no change.
+A new hint on `SvViewableNode`, read by `SvTilesView_grid`. It defaults to 0, which keeps today's "as many as fit". A positive number gives exactly that many columns of equal width (`repeat(n, minmax(0, 1fr))`); `nodeChildrenTileWidth` is not a minimum there, since a fixed row length has to fit the column it is in. The hint names a role (this collection has a fixed row length), not a calendar. Arrow-key navigation reads the row length from the computed columns already, so it needs no change.
 
 ### 2. Options as a grid
 
 `SvOptionsNode` gets slots for its layout (`childrenLayout`, `childrenGridColumnCount`, `childrenTileWidth`) that it answers the hints with, so any options field, a calendar or not, can be shown as a grid by configuration. The item dictionary gains two optional keys, read by `SvOptionNode`:
 
-- **`isLabelOnly`**: a cell that cannot be picked (a weekday name above a month, a blank before the 1st). It is drawn plainly, and the arrow keys skip it. Check first whether an existing hint covers this (the tile's `isSelectable`); if not, the option node answers a new role-named hint (`nodeIsLabelOnly()`).
+- **`isLabelOnly`**: a cell that cannot be picked (a weekday name above a month, a blank before the 1st). The option node answers `nodeIsLabelOnly()` (a new hint on `SvViewableNode`); its tile is not selectable and carries `data-label-only`, the grid draws it plainly, and the arrow keys do not land on it. A label is never a valid value or the default.
 - **`spansRow`**: a cell that fills the rest of its row ("Last day"), through a cell hint the grid reads. CSS needs both ends for that (`grid-column: 4 / -1`; an end of -1 alone just takes the last column), so the grid computes the start column from the cell's index and the column count, without measuring.
 
-And the node's accessibility role, from decision 2: a node hint, which the options node answers from a slot (`"grid"` for the calendar pickers).
+And the container's accessibility role, from decision 2: a node hint, `nodeChildrenAriaRole()` (on `SvTitledNode`), read by the tiles view in place of its fixed "list". Options nodes answer `"listbox"`, which is what their `role="option"` tiles need (they were in a "list" before). **The calendar pickers stay listboxes for now:** `role="grid"` requires `role="row"` elements around each week, and the tiles are direct children of the grid, so a month's grid role waits until the month grid (step 5) can group its rows.
+
+Option cells in a grid are drawn compactly: no list-row minimum height, the label centered, and the pick shown as the cell's look (`--sv-selection-active-bg`) rather than a check mark.
+
+The pick now changes in place: `setupSubnodes` rebuilds the option nodes only when there are none or the items changed, and otherwise calls `syncPicksToSubnodes`.
 
 ### 3. The day of the month: `SvDayOfMonthField`
 
@@ -98,8 +102,8 @@ An options field with 32 fixed items (1 to 31, then "Last day" with `spansRow`),
 
 - the value's form (1–31, or -1) and its check;
 - the ordinal summary ("15th", "Last day");
-- the short-month note (`shortMonthNote`), set by the app, shown when 29, 30 or 31 is picked;
-- the slot type: `slot.setSlotType("DayOfMonth")` picks this field, as `Date` picks `SvDateField`.
+- the short-month note (`shortMonthNote`), set by the app, shown as a second line of the field's summary when 29, 30 or 31 is picked;
+- how a slot opts in: `slot.setFieldInspectorClassName("SvDayOfMonthField")`, with the slot's type left as `"Number"`. (A slot type of "DayOfMonth" was planned, but a slot's type also validates its values, and a number is not a "DayOfMonth".)
 
 ### 4. Next: the weekday of the month
 
@@ -127,9 +131,9 @@ Events calendars (week and day views, timed events, overlaps, dragging), date ra
 
 ## Steps
 
-1. **`nodeChildrenGridColumnCount()`** in `SvViewableNode` and `SvTilesView_grid`, with a headless check that the hint is read and a look in the browser at 7 columns in a narrow and a wide column.
-2. **Options as a grid**: the layout slots on `SvOptionsNode`, `isLabelOnly` and `spansRow` items, the role hint, and the pick changing in place instead of rebuilding. A headless test: an options grid keeps its cells across a pick and rebuilds them when its items change.
-3. **`SvDayOfMonthField`**, the `DayOfMonth` slot type, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
+1. **Done 2026-12-10.** **`nodeChildrenGridColumnCount()`** in `SvViewableNode` and `SvTilesView_grid`, with a headless check that the hint is read and a look in the browser at 7 columns in a narrow and a wide column.
+2. **Done 2026-12-10.** **Options as a grid**: the layout slots on `SvOptionsNode`, `isLabelOnly` and `spansRow` items, the role hint, and the pick changing in place instead of rebuilding. A headless test: an options grid keeps its cells across a pick and rebuilds them when its items change.
+3. **Done 2026-12-10.** **`SvDayOfMonthField`**, opted into with `setFieldInspectorClassName`, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
 4. **`SvWeekdayOfMonthField`**, the `WeekdayOfMonth` slot type and its summary, with the same kind of headless test.
 5. **The date tree for `SvDateField`**: the years window, year, month and day levels computed lazily, shown as grids with zooming where there is room and as Miller columns where there is not (check on a narrow viewport), locale week start. Then, as its own decision, storing dates as calendar dates.
 6. **The calendar protocol**, Gregorian only, when step 5 is done.
@@ -145,4 +149,5 @@ Events calendars (week and day views, timed events, overlaps, dragging), date ra
 - **2026-12-09, proposed** (Steve, Claude). Prompted by a wish for a conventional calendar tile view to inspect and pick dates. The first use is the day of the month for a monthly event. Proposed: build on the existing wrapping grid with a fixed column count rather than a calendar view class; a day-of-month value in iCalendar's form; keep events calendars out of scope; and leave a calendar-system hook for later.
 - **2026-12-09, questions settled** (Steve): the weekday-of-month form later but definitely supported; the grid role from a node hint, not from the column count; "Last day" as a cell after the 31st.
 - **2026-12-09, shared core** (Steve, Claude): to share as much code as possible across uses, every picker is an options node (`SvOptionsNode`) laid out as a grid: temporary cells built from items, the picked value the only stored state, positioned pickers (a month, a year, a block of years) computing their items from a position, and zooming between them. Replaces the separate day-of-month node classes proposed first.
+- **2026-12-10, steps 1–3 built** (Claude, at Steve's go): tests `TestTilesViewGrid` (fixed columns, the spanning cell's column, label cells skipped, the container role) and `TestDayOfMonthField` (made through `Slot.newInspectorField`; picks write the slot and move in place with the same option nodes; ordinals; the note; valid values; label items), and checked in a browser in a minimal strvct app: 7 columns, "Last day" from the 4th column to the row's end, a click and the arrow keys with Enter pick and update the summary, no forced layouts while picking. Differences from the plan: the slot opts in with `setFieldInspectorClassName`, not a slot type; the calendar pickers are listboxes until rows exist for `role="grid"`; a fixed column count does not use `nodeChildrenTileWidth` as a minimum.
 - **2026-12-09, the UI chooses** (Steve): the presentation may differ by UI; a watch may want Miller columns instead of a grid. So a full date is modeled as a lazy tree of levels (years window, year, month, day) rather than one picker with a position, the nodes give roles only, and each UI draws grids, columns or its own picker from the same nodes.

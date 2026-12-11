@@ -499,6 +499,16 @@
     }
 
     /**
+     * @description The ARIA role of the container that holds this node's
+     * subnodes' tiles. Returns null by default, meaning the tiles view's own
+     * ("list"). A node whose children are options answers "listbox".
+     * @returns {string|null} The ARIA role, or null to use the view's default.
+     */
+    nodeChildrenAriaRole () {
+        return null;
+    }
+
+    /**
      * @description Gets the ARIA read-only state for this node. Returns null by default,
      * meaning the view determines read-only state from slot editability.
      * Domain objects can override this to force read-only state.

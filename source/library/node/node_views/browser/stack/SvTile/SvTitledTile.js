@@ -752,7 +752,29 @@
         this.updateSubviews();
 
         this.setIsDisplayHidden(!this.nodeIsVisible());
+        this.syncLabelOnly(node);
 
+        return this;
+    }
+
+    /**
+     * @description A node shown as a label among choices (nodeIsLabelOnly: a
+     * weekday name above a month) gets a tile that cannot be selected, and a
+     * data-label-only attribute for the stylesheet. When the tile later
+     * shows a node that is not a label, it undoes only that.
+     * @param {SvNode} node
+     * @returns {SvTitledTile}
+     * @category Layout
+     */
+    syncLabelOnly (node) {
+        const isLabelOnly = node.nodeIsLabelOnly();
+        if (isLabelOnly) {
+            this.setIsSelectable(false);
+            this.setAttribute("data-label-only", "true");
+        } else if (this.element().hasAttribute("data-label-only")) { // only undo what this did
+            this.setIsSelectable(true);
+            this.removeAttribute("data-label-only");
+        }
         return this;
     }
 

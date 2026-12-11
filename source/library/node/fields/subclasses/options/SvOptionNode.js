@@ -53,6 +53,30 @@
             slot.setDuplicateOp("copyValue");
             slot.setSlotType("SvNode");
         }
+
+        /**
+         * @member {boolean} isLabelOnly - from the item's isLabelOnly: shown
+         * as a label among the options (a weekday name above a month's days),
+         * never picked. Set from the item on each build, so not stored.
+         */
+        {
+            const slot = this.newSlot("isLabelOnly", false);
+            slot.setShouldStoreSlot(false);
+            slot.setDuplicateOp("copyValue");
+            slot.setSlotType("Boolean");
+        }
+
+        /**
+         * @member {boolean} spansGridRow - from the item's spansGridRow: in a
+         * grid with a fixed row length, the cell fills the rest of its row.
+         * Set from the item on each build, so not stored.
+         */
+        {
+            const slot = this.newSlot("spansGridRow", false);
+            slot.setShouldStoreSlot(false);
+            slot.setDuplicateOp("copyValue");
+            slot.setSlotType("Boolean");
+        }
     }
 
     /**
@@ -74,6 +98,23 @@
      * @returns {string} The debug type identifier.
      * @category Debugging
      */
+    /**
+     * @description A label among the options is shown as a label (Plans/
+     * Calendar Views).
+     * @returns {Boolean}
+     */
+    nodeIsLabelOnly () {
+        return this.isLabelOnly();
+    }
+
+    /**
+     * @description Fills the rest of its row in a grid with a fixed row length.
+     * @returns {Boolean}
+     */
+    nodeSpansGridRow () {
+        return this.spansGridRow();
+    }
+
     svDebugId () {
         return this.svTypeId() + "_'" + this.label() + "'";
     }
@@ -129,6 +170,9 @@
      */
     toggle () {
         // The OptionNodeTile knows to call this
+        if (this.isLabelOnly()) {
+            return this; // a label among the options is never picked
+        }
         if (!this.effectiveUserEditability()) {
             // A read-only subtree must not accept a new pick. The picker stays
             // navigable and still SHOWS which value is set — it just cannot
@@ -222,6 +266,12 @@
 
         if (this.node()) {
             dict.node = this.node();
+        }
+        if (this.isLabelOnly()) {
+            dict.isLabelOnly = true;
+        }
+        if (this.spansGridRow()) {
+            dict.spansGridRow = true;
         }
 
         return dict;

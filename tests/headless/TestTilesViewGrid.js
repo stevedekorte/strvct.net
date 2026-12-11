@@ -14,7 +14,10 @@
  * - dragging: the placeholder lands after every cell before the pointer in
  *   reading order;
  * - a grid column fills whenever it is shown, as an inline document does;
- * - the hooks that make the list's absolute stacking skip a grid are there.
+ * - the hooks that make the list's absolute stacking skip a grid are there;
+ * - a fixed row length (nodeChildrenGridColumnCount), a cell that fills the
+ *   rest of its row (nodeSpansGridRow), label cells the arrow keys skip
+ *   (nodeIsLabelOnly), and the container's role (Plans/Calendar Views).
  *
  * Usage (from the strvct root):
  *   node tests/headless/TestTilesViewGrid.js
@@ -57,8 +60,8 @@ function nodeStub (layout, cellWidth) {
     };
 }
 
-/** A grid of `count` tiles, `columns` to a row, with `selected` selected. */
-function gridStub (count, columns, selected) {
+/** A grid of `count` tiles, `columns` to a row, with `selected` selected; `labels` are the indexes of label cells. */
+function gridStub (count, columns, selected, labels = []) {
     const p = proto();
     const g = {
         selected: selected,
@@ -73,6 +76,7 @@ function gridStub (count, columns, selected) {
             g.selected = 0;
         },
         gridColumnCount: () => columns,
+        isLabelOnlyTileAt: (i) => labels.includes(i),
         moveLeft: () => g.moved.push("left"),
         moveRight: () => g.moved.push("right")
     };
@@ -136,6 +140,34 @@ async function main () {
     g.moveGridRows(1);
     check(g.selected === 0, "with nothing selected, a key selects the first cell");
 
+    console.log("\nA fixed row length (Plans/Calendar Views)");
+    const hint = (n) => p.gridColumnCountHint.call({ node: () => ({ nodeChildrenGridColumnCount: () => n }) });
+    check(hint(7) === 7, "a node's nodeChildrenGridColumnCount fixes the row length");
+    check(hint(0) === 0 && hint(-3) === 0 && hint("7") === 0, "0, a negative or a non-number means as many as fit");
+    check(p.gridCellColumnFor(31, 7, true) === "4 / -1", "the 32nd cell of a 7-column grid fills from the 4th column to the row's end");
+    check(p.gridCellColumnFor(28, 7, true) === "1 / -1", "a spanning cell that starts a row fills the whole row");
+    check(p.gridCellColumnFor(31, 7, false) === null, "a cell that does not span is placed by the grid");
+    check(p.gridCellColumnFor(31, 0, true) === null, "and nothing spans where the row length is not fixed");
+
+    console.log("\nLabel cells are not stops (7 to a row, the first 9 are labels)");
+    const labels = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    g = gridStub(40, 7, 9, labels);
+    g.moveGridLeft();
+    check(g.selected === 9 && g.moved.length === 0, "left onto a label stays put");
+    g = gridStub(40, 7, 10, labels);
+    g.moveGridRows(-1);
+    check(g.selected === 10, "up onto a label stays put");
+    g.moveGridRows(1);
+    check(g.selected === 17, "down from there moves a row");
+    g = gridStub(40, 7, 9, labels);
+    g.moveGridRight();
+    check(g.selected === 10, "right onto a day moves");
+
+    console.log("\nThe container's role");
+    const role = (node) => SvGlobals.get("SvTilesView").prototype.containerAriaRole.call({ node: () => node });
+    check(role({ nodeChildrenAriaRole: () => "listbox" }) === "listbox", "a node may name its children's container role");
+    check(role({ nodeChildrenAriaRole: () => null }) === "list" && role(null) === "list", "otherwise a list");
+
     console.log("\nWhere a drag lands");
     const cell = rect(100, 100, 50, 50); // x 100–150, y 100–150
     check(p.gridCellIsBefore(cell, point(10, 200)) === true, "a cell on a row above the pointer comes before it");
@@ -155,7 +187,9 @@ async function main () {
         const s = src.slice(src.indexOf(sig));
         return s.slice(0, s.indexOf("\n    }\n"));
     };
-    check(/syncGridLayout\(\)/.test(body(read("SvTilesView.js"), "    syncFromNode () {")), "syncFromNode applies the grid");
+    const tilesSync = body(read("SvTilesView.js"), "    syncFromNode () {");
+    check(/syncGridLayout\(\)/.test(tilesSync), "syncFromNode applies the grid");
+    check(/super\.syncFromNode\(\);\s*this\.syncGridCells\(\)/.test(tilesSync), "and places spanning cells after the tiles are synced");
     const orientation = read("SvTilesView_orientation.js");
     check(/isGridLayout\(\)/.test(body(orientation, "    stackTiles () {")) && /isGridLayout\(\)/.test(body(orientation, "    unstackTiles () {")), "a grid's cells are never stacked absolutely");
     const drag = read("SvTilesView_dragViewProtocol.js");
