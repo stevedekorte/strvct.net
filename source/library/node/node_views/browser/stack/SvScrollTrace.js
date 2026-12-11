@@ -24,6 +24,12 @@
  * batch names the player.
  *
  * Recording is cheap when off: record() returns at once.
+ *
+ * Browser only. Outside a browser (the table host runs the site's code in
+ * Node, where SvGlobals sets window = global but there is no innerWidth,
+ * document or location) it never turns on: enable() does nothing there, so
+ * an app that enables it at boot is safe on a server. (2026-12-11: an
+ * unguarded innerWidth read in enable() killed every table worker on dev.)
  */
 (class SvScrollTrace extends ProtoClass {
 
@@ -92,7 +98,7 @@
      * @category Configuration
      */
     enableIfAskedByUrl () {
-        if (typeof location !== "undefined" && /[?&#]scrolltrace=1\b/.test(location.href)) {
+        if (this.canRecordHere() && /[?&#]scrolltrace=1\b/.test(location.href)) {
             this.enable();
         }
         return this;
@@ -104,13 +110,22 @@
      * @category Configuration
      */
     enable () {
-        if (!this.isEnabled()) {
+        if (!this.isEnabled() && this.canRecordHere()) {
             this.setIsEnabled(true);
             this.startFlushing();
-            const hasWindow = typeof window !== "undefined";
-            this.record("trace", { on: true, w: hasWindow ? innerWidth : null, h: hasWindow ? innerHeight : null, dpr: hasWindow ? devicePixelRatio : null, ua: typeof navigator !== "undefined" ? String(navigator.userAgent).slice(0, 160) : null });
+            this.record("trace", { on: true, w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, ua: String(navigator.userAgent).slice(0, 160) });
         }
         return this;
+    }
+
+    /**
+     * @description Whether this is a real browser page: never in Node (the
+     * table host, headless tests), whatever globals a shim has set.
+     * @returns {Boolean}
+     * @category Configuration
+     */
+    canRecordHere () {
+        return !SvPlatform.isNodePlatform();
     }
 
     /**
@@ -226,7 +241,7 @@
     // --- sending ---
 
     startFlushing () {
-        if (this.flushTimer() === null && !SvPlatform.isNodePlatform()) {
+        if (this.flushTimer() === null) {
             this.setFlushTimer(setInterval(() => this.flush(false), this.flushIntervalMs()));
             // A raw listener (a framework diagnostic, like SvScrollView's input
             // timestamps): the last events go out as the page is hidden.
@@ -290,7 +305,7 @@
             sessionId: this.currentContextId(),
             seq: this.batchSeq(),
             build: this.buildLabel(),
-            viewport: typeof window !== "undefined" ? [innerWidth, innerHeight] : null,
+            viewport: [window.innerWidth, window.innerHeight],
             skipped: skipped,
             events: batch
         };

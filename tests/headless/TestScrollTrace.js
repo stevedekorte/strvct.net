@@ -42,7 +42,31 @@ async function boot () {
     await boot();
     const Trace = SvGlobals.get("SvScrollTrace");
     check(!!Trace, "SvScrollTrace loaded");
+    // on a server (the table host): SvGlobals sets window = global, and there is
+    // no innerWidth, document or location. Enabling must do nothing, and not throw.
+    if (typeof window === "undefined") {
+        globalThis.window = globalThis; // as SvGlobals does on the table host
+    }
+    check(typeof window !== "undefined" && typeof innerWidth === "undefined", "this Node process looks like the table host (window = global, no innerWidth)");
+    const host = Trace.clone();
+    let threw = null;
+    try {
+        host.enable();
+        host.enableIfAskedByUrl();
+        host.record("write", { from: 0, to: 10 });
+        host.flush(true);
+    } catch (e) {
+        threw = e;
+    }
+    check(threw === null, "in Node, enable(), enableIfAskedByUrl(), record() and flush() do not throw" + (threw ? ": " + threw.message : ""));
+    check(!host.isEnabled() && host.events().length === 0, "in Node it stays off and records nothing");
+    check(Trace.shared().enable().isEnabled() === false, "the shared recorder, enabled at app boot (as UoApp does on a development build), stays off in Node");
+
+    // the recorder itself, as in a browser
     const t = Trace.clone();
+    t.canRecordHere = () => true;
+    t.startFlushing = () => t;
+    globalThis.innerWidth = 1280; globalThis.innerHeight = 800; globalThis.devicePixelRatio = 1;
     t.record("write", { from: 0, to: 10 });
     check(t.events().length === 0, "off: nothing is recorded");
     t.enable();
@@ -54,6 +78,9 @@ async function boot () {
     }
     const sent = [];
     t.batchJson = (batch, skipped) => { sent.push({ batch, skipped }); return {}; };
+    const fetchWas = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve();
+    globalThis.location = { origin: "https://example.test", href: "https://example.test/" };
     t.flush(false);
     check(sent[0].batch.length === 3 && sent[0].batch[0].k === "trace" && sent[0].skipped === 0, "a batch carries the oldest unsent events, at most maxBatchEvents");
     t.flush(false);
@@ -66,6 +93,8 @@ async function boot () {
     t.flush(false);
     check(sent[2].skipped === 3 && sent[2].batch.map((e) => e.n).join() === "7,8,9", "events the ring buffer dropped before they went are counted, not resent");
     check(t.callerSummary() !== null, "while on, the caller is summarized");
+    globalThis.fetch = fetchWas;
+    delete globalThis.location;
     t.setContextResolver((node) => node.sessionId);
     t.noteLanding({ svType: () => "UoAiChat", sessionId: "f7ffavDpJ8c6FcDOa77uLA" });
     check(t.currentContextId() === "f7ffavDpJ8c6FcDOa77uLA" && t.events().slice(-1)[0].context === "f7ffavDpJ8c6FcDOa77uLA", "the context follows what the view landed on, through the app's resolver");
