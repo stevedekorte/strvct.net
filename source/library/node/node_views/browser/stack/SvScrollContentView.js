@@ -167,6 +167,7 @@
             const subview = this.subviewForNode(targetNode);
             //console.log("[AnchorScroll]   after sync, subviewForNode:", subview ? subview.svType() : "null",
             //    "subviews:", this.subviews().length, "subnodeMap entries:", this._subnodeToSubview ? Object.keys(this._subnodeToSubview).length : 0);
+            SvScrollTrace.shared().record("anchorAsked", { node: targetNode.svType(), shown: !!subview, hidden: subview ? subview.element().offsetHeight === 0 : null });
             if (subview) {
                 scrollView.anchorOnSubview(subview);
             } else if (scrollView.setPendingAnchorNode) {

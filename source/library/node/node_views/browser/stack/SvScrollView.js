@@ -493,7 +493,7 @@
      */
     startUserInputMonitoringIfNeeded () {
         if (!this.userInputListener()) {
-            const listener = () => this.recordUserInput();
+            const listener = (event) => this.recordUserInput(event);
             this.setUserInputListener(listener);
             this.userInputEventNames().forEach((name) => {
                 this.element().addEventListener(name, listener, { passive: true, capture: true });
@@ -611,10 +611,28 @@
      * @returns {SvScrollView} The SvScrollView instance.
      * @category Event Handling
      */
-    recordUserInput () {
+    recordUserInput (event) {
         const now = performance.now();
+        this.traceGesture(event, now);
         this.setUserScrollSessionUntil(Math.max(this.userScrollSessionUntil(), now + this.userInputArmMs()));
         this.endGlideHere();
+        return this;
+    }
+
+    /**
+     * @description Records a gesture in the scroll trace: the first of a run
+     * (a wheel fires many events; one is enough until it pauses).
+     * @param {Event} event
+     * @param {Number} now
+     * @returns {SvScrollView}
+     * @category Diagnostics
+     */
+    traceGesture (event, now) {
+        const trace = SvScrollTrace.shared();
+        if (trace.isEnabled() && event && (now > this.userScrollSessionUntil() || event.type !== "wheel")) {
+            const target = event.target && event.target.closest ? event.target.closest("[class]") : null;
+            trace.record("gesture", { type: event.type, on: target ? String(target.className).split(" ")[0].slice(0, 40) : null, gliding: this.isGliding() });
+        }
         return this;
     }
 
@@ -633,6 +651,7 @@
         if (this.isGliding()) {
             this.setGlide(null);
             this.deriveViewportRef();
+            SvScrollTrace.shared().record("glideStop", { by: "gesture", top: this.isTracing() ? Math.round(this.element().scrollTop) : null });
         }
         return this;
     }
@@ -693,7 +712,9 @@
         const now = performance.now();
         this.purgeStalePendingScrolls(now);
         if (!this.consumePendingProgrammaticScroll(geometry)) {
-            if (now <= this.userScrollSessionUntil()) {
+            const byUser = now <= this.userScrollSessionUntil();
+            SvScrollTrace.shared().record("scroll", { by: byUser ? "user" : "foreign", from: Math.round(this.lastKnownScrollTop()), top: Math.round(geometry.scrollTop), sh: geometry.scrollHeight, ch: geometry.clientHeight });
+            if (byUser) {
                 this.setUserScrollSessionUntil(now + this.scrollSessionExtendMs());
                 this.updateIntentFromUserScroll(geometry);
             }
@@ -799,6 +820,7 @@
      */
     setScrollIntent (intent) {
         if (this._scrollIntent !== intent) {
+            SvScrollTrace.shared().record("intent", { intent });
             if (this.isScrollDebugging()) {
                 console.log("[ScrollDebug] " + this.svTypeId() + " intent " + this._scrollIntent + " -> " + intent);
             }
@@ -941,6 +963,7 @@
         const current = this.anchorPaddingPx();
         const padding = this.runwayPaddingFor(geometry, anchorTop, refTarget, current);
         if (padding !== current) {
+            SvScrollTrace.shared().record("runway", { px: padding, was: current });
             this.setAnchorPaddingPx(padding);
         }
         return Object.assign({}, geometry, { scrollHeight: geometry.naturalHeight + padding });
@@ -969,6 +992,9 @@
      */
     glideTo (target, durationMs, fromTop) {
         const isNew = !this.isGliding();
+        if (this.isTracing()) {
+            SvScrollTrace.shared().record("glide", { to: Math.round(target), from: Math.round(this.element().scrollTop), ms: durationMs, isNew, why: SvScrollTrace.shared().callerSummary() });
+        }
         // "from" is taken on the first frame, from where the view really is then
         // (content can change between the caller's snapshot and that frame).
         this.setGlide({ from: null, to: target, start: null, duration: durationMs });
@@ -1000,6 +1026,7 @@
         } else {
             this.setGlide(null);
             this.deriveViewportRef({ scrollTop: top });
+            SvScrollTrace.shared().record("glideEnd", { top: Math.round(top) });
         }
         return this;
     }
@@ -1067,12 +1094,38 @@
         const g = geometry || this.scrollGeometry();
         const clamped = Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight));
         if (Math.abs(g.scrollTop - clamped) >= 1) {
+            this.traceWrite(g, clamped, target);
             e.scrollTop = clamped;
             this.pendingProgrammaticScrolls().push({ top: clamped, at: performance.now() });
             this.setLastWrittenScrollTop(clamped);
             return clamped;
         }
         return g.scrollTop; // unchanged
+    }
+
+    /**
+     * @description Records a programmatic scrollTop write: from, to, asked, why.
+     * @param {Object} g - the geometry it was decided from
+     * @param {Number} to
+     * @param {Number} target
+     * @returns {SvScrollView}
+     * @category Diagnostics
+     */
+    traceWrite (g, to, target) {
+        const trace = SvScrollTrace.shared();
+        if (trace.isEnabled()) {
+            trace.record("write", { from: Math.round(g.scrollTop), to: Math.round(to), asked: Math.round(target), sh: g.scrollHeight, ch: g.clientHeight, why: trace.callerSummary(1) });
+        }
+        return this;
+    }
+
+    /**
+     * @description Whether the scroll trace is recording.
+     * @returns {Boolean}
+     * @category Diagnostics
+     */
+    isTracing () {
+        return SvScrollTrace.shared().isEnabled();
     }
 
     /**
@@ -1211,6 +1264,9 @@
             return g.scrollTop;
         }
         const clamped = Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight));
+        if (this.isTracing() && Math.abs(g.scrollTop - clamped) >= 1) {
+            SvScrollTrace.shared().record("restore", { ref: this.viewportRefNode() ? this.viewportRefNode().svType() : null, offset: Math.round(this.viewportRefOffset()), to: Math.round(clamped) });
+        }
         if (this.isScrollDebugging() && Math.abs(g.scrollTop - clamped) > 1) {
             console.log("[ScrollDebug] " + this.svTypeId() + ".restoreViewportPosition() " + g.scrollTop + " -> " + clamped +
                 " (ref " + this.viewportRefNode().svTypeId() + " offset " + this.viewportRefOffset() + ")");
@@ -1348,6 +1404,7 @@
      * @category Scrolling
      */
     resetForNewContent () {
+        SvScrollTrace.shared().record("land", { node: this.contentView() && this.contentView().node() ? this.contentView().node().svType() : null });
         this.setIsAnchored(false);
         this.clearAnchorPadding();
         this.setViewportRefNode(null);
@@ -1467,6 +1524,7 @@
             this.setViewportRefNode(node);
             this.setViewportRefOffset(0);
         }
+        SvScrollTrace.shared().record("anchor", { node: node ? node.svType() : null, top: Math.round(offsetTop), from: Math.round(g.scrollTop), h: this.isTracing() ? aSubview.element().offsetHeight : null });
         this.moveToAnchor(offsetTop, g);
         if (this.isScrollDebugging()) {
             // Gated, and built from values already in hand.
@@ -1526,6 +1584,7 @@
         if (!this.isAnchored()) {
             return this;
         }
+        SvScrollTrace.shared().record("release", {});
         if (this.isScrollDebugging()) {
             console.log("[ScrollDebug] " + this.svTypeId() + ".releaseAnchor() scrollTop " + this.element().scrollTop);
         }

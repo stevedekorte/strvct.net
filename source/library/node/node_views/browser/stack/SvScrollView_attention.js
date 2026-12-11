@@ -122,6 +122,7 @@
      * @category Attention
      */
     actOnArrival (a, geometry) {
+        SvScrollTrace.shared().record("arrive", { node: a.node.svType(), top: a.top, h: a.height, top0: Math.round(geometry.scrollTop) });
         const asks = this.seeksAttention(a.node) && a.node.nodeAsksForReaderAction();
         if (asks && this.isFollowing() && !this.isInUserScrollSession() && this.bringsArrivalsIntoView()) {
             this.bringIntoView(a, geometry);
