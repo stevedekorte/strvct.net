@@ -297,6 +297,17 @@
         }
 
         /**
+         * @member {Boolean} allowsScrollbar - Whether this view shows a
+         * scrollbar at all (its node's nodeShowsScrollbar hint, via SvNavView):
+         * then only while the reader scrolls (revealScrollbar).
+         * @category UI
+         */
+        {
+            const slot = this.newSlot("allowsScrollbar", false);
+            slot.setSlotType("Boolean");
+        }
+
+        /**
          * @member {Set} noticedNodes - Nodes whose tiles have already been seen
          * to appear, so each appearance is acted on once.
          * @category State
@@ -620,6 +631,65 @@
     }
 
     /**
+     * @description The scrollbar's thumb color while it shows.
+     * @returns {String}
+     * @category UI
+     */
+    scrollbarShownColor () {
+        return "var(--sv-text-dim) transparent";
+    }
+
+    /**
+     * @description How long the scrollbar stays after the reader's last scroll.
+     * @returns {Number} ms
+     * @category UI
+     */
+    scrollbarLingerMs () {
+        return 900;
+    }
+
+    /**
+     * @description Whether the view allows a scrollbar: its width is kept (so a
+     * classic scrollbar keeps its room and the text never rewraps), its thumb
+     * transparent until the reader scrolls. Chrome on macOS shows an overlay
+     * scrollbar on every scroll, the view's own glides included (2026-12-11,
+     * Dean: "the scroll bar appears when new text is added").
+     * @param {Boolean} oldValue
+     * @param {Boolean} newValue
+     * @category UI
+     */
+    didUpdateSlotAllowsScrollbar (oldValue, newValue) {
+        this.setCssProperty("scrollbar-color", newValue ? "transparent transparent" : null);
+    }
+
+    /**
+     * @description The reader scrolled: the scrollbar shows, and fades
+     * scrollbarLingerMs() after their last scroll. Style writes only.
+     * @returns {SvScrollView}
+     * @category UI
+     */
+    revealScrollbar () {
+        if (!this.allowsScrollbar()) {
+            return this;
+        }
+        this.setCssProperty("scrollbar-color", this.scrollbarShownColor());
+        this.addTimeout(() => this.hideScrollbar(), this.scrollbarLingerMs(), "hideScrollbar");
+        return this;
+    }
+
+    /**
+     * @description The scrollbar's thumb goes transparent again.
+     * @returns {SvScrollView}
+     * @category UI
+     */
+    hideScrollbar () {
+        if (this.allowsScrollbar()) {
+            this.setCssProperty("scrollbar-color", "transparent transparent");
+        }
+        return this;
+    }
+
+    /**
      * @description Records a gesture in the scroll trace: the first of a run
      * (a wheel fires many events; one is enough until it pauses).
      * @param {Event} event
@@ -715,6 +785,7 @@
             const byUser = now <= this.userScrollSessionUntil();
             SvScrollTrace.shared().record("scroll", { by: byUser ? "user" : "foreign", from: Math.round(this.lastKnownScrollTop()), top: Math.round(geometry.scrollTop), sh: geometry.scrollHeight, ch: geometry.clientHeight });
             if (byUser) {
+                this.revealScrollbar();
                 this.setUserScrollSessionUntil(now + this.scrollSessionExtendMs());
                 this.updateIntentFromUserScroll(geometry);
             }

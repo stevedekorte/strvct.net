@@ -1099,7 +1099,7 @@
             return this;
         }
         sv.setCssProperty("scrollbar-width", shows ? "thin" : null);
-        sv.setCssProperty("scrollbar-color", shows ? "var(--sv-text-dim) transparent" : null);
+        sv.setAllowsScrollbar(shows); // its color: shown only while the reader scrolls (SvScrollView)
         return this;
     }
 

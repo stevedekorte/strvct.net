@@ -261,6 +261,26 @@ function geo (scrollTop, extra = {}) {
         check(tile.nodeIsVisible() === true, "compacted, but now with something to read: shown");
     }
 
+    console.log("\nthe scrollbar, only while the reader scrolls");
+    {
+        const v = view();
+        const css = {};
+        const timers = {};
+        let allows = false;
+        v.allowsScrollbar = () => allows;
+        v.setCssProperty = (k, val) => { css[k] = val; return v; };
+        v.addTimeout = (fn, ms, name) => { timers[name] = { fn, ms }; return 1; };
+        v.revealScrollbar();
+        check(css["scrollbar-color"] === undefined, "a view that shows no scrollbar: untouched");
+        allows = true;
+        v.didUpdateSlotAllowsScrollbar(false, true);
+        check(css["scrollbar-color"] === "transparent transparent", "allowed: its thumb is transparent, so programmatic scrolls (glides, follows) show no bar");
+        v.revealScrollbar();
+        check(css["scrollbar-color"] === v.scrollbarShownColor() && timers.hideScrollbar && timers.hideScrollbar.ms === v.scrollbarLingerMs(), "the reader scrolls: it shows, and a fade is scheduled");
+        timers.hideScrollbar.fn();
+        check(css["scrollbar-color"] === "transparent transparent", "after the reader stops: transparent again");
+    }
+
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
