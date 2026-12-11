@@ -114,6 +114,9 @@ async function main () {
     field.syncFromTarget();
     check(pickedValues(field).join() === "3", "a change of the slot moves the pick");
     check(field.subnodes().length === 32 && field.subnodes().every((c, i) => c === cells[i]), "still the same objects: nothing was rebuilt");
+    event.setDayOfMonth(9);
+    field.prepareToAccess();
+    check(pickedValues(field).join() === "9", "a value set behind the field's back is picked when the field is next shown");
     cells[31].toggle();
     check(event.dayOfMonth() === -1, "picking \"Last day\" writes -1");
     cells[31].toggle();

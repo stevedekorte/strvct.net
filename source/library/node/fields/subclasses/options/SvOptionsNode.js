@@ -561,15 +561,15 @@
 
     prepareToAccess () {
         super.prepareToAccess();
-        // Re-evaluate a closure-backed options field each time it is accessed so
-        // it self-heals when its (possibly async) source populates after the
-        // first build. This is a no-op unless the computed items actually
-        // differ from the last synced set (see validItemsMatch + setupSubnodes),
-        // so it no longer causes the rebuild churn that previously required this
-        // block to be disabled.
-        if (this.validItemsClosure()) {
-            this.setupSubnodes();
-        }
+        // Each time the options are shown, bring them up to date: a closure's
+        // items may have changed (an async source that populated after the
+        // first build), and the target's value may have changed without a
+        // notification this field hears (a slot without syncsToView set by an
+        // AI patch, another player, or code), which left the old pick filled
+        // while the summary showed the new value. setupSubnodes rebuilds only
+        // when the items differ and otherwise just moves the picks, so this
+        // is cheap and causes no rebuild churn.
+        this.setupSubnodes();
         return this;
     }
 
