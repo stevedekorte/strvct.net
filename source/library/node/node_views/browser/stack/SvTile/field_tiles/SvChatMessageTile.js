@@ -18,15 +18,15 @@
      */
     initPrototypeSlots () {
         {
-            const slot = this.newSlot("followedThrough", -1); // the revealed sentence last asked to stay in view
-            slot.setSlotType("Number");
-        }
-        {
             const slot = this.newSlot("hasBeenShownUnexpired", false);
             slot.setSlotType("Boolean");
         }
         {
             const slot = this.newSlot("isProgressTagExitPending", false);
+            slot.setSlotType("Boolean");
+        }
+        {
+            const slot = this.newSlot("isCompacted", false); // hidden as a working-line-only reply scrolled past; stays hidden until it has story text
             slot.setSlotType("Boolean");
         }
         {
@@ -387,6 +387,7 @@
         if (node && node.isComplete) {
             this.setAttribute("data-complete", node.isComplete() ? "true" : "false");
         }
+        this.keepCompacted(); // before super's sync, which shows the tile unless nodeIsVisible() says no
         super.syncFromNode(); // This now includes syncDotsFromNode
         this.syncDisclosure(); // after the value merged in this sync's content
         if (node && node.isComplete && !node.valueIsComplete) {
@@ -425,44 +426,11 @@
         if (isDisclosing) {
             this.setAttribute("data-disclosure", "on");
             this.markDisclosure(root, node.disclosedThrough());
-            this.followDisclosure(node.disclosedThrough());
         } else if (this.getAttribute("data-disclosure")) {
             this.element().removeAttribute("data-disclosure");
             root.querySelectorAll("[data-pd-hidden]").forEach(el => el.removeAttribute("data-pd-hidden"));
         }
         return this;
-    }
-
-    /**
-     * @description When a new sentence is revealed, asks the enclosing scroll
-     * view to keep it in view (SvScrollView_follow), so the text being spoken
-     * stays on screen while the reader is following it.
-     * @param {Number} disclosedThrough
-     * @returns {SvChatMessageTile}
-     * @category Disclosure
-     */
-    followDisclosure (disclosedThrough) {
-        if (disclosedThrough === this.followedThrough()) {
-            return this;
-        }
-        this.setFollowedThrough(disclosedThrough);
-        const sentence = this.speakableElements()[disclosedThrough];
-        const scrollView = this.enclosingScrollView();
-        if (sentence && scrollView) {
-            scrollView.keepElementInView(sentence);
-        }
-        return this;
-    }
-
-    /**
-     * @description The scroll view this tile's list scrolls in, if any.
-     * @returns {SvScrollView|null}
-     * @category Disclosure
-     */
-    enclosingScrollView () {
-        const list = this.parentView();
-        const scrollView = list && list.scrollView ? list.scrollView() : null;
-        return scrollView && scrollView.keepElementInView ? scrollView : null;
     }
 
     markDisclosure (root, disclosedThrough) {
@@ -703,12 +671,17 @@
     scrollView () {
         let view = this.tilesView();
         while (view) {
-            if (view.anchorOnSubview) {
+            if (view.chatScroller) {
                 return view;
             }
             view = view.parentView();
         }
         return null;
+    }
+
+    chatScroller () {
+        const scrollView = this.scrollView();
+        return scrollView ? scrollView.chatScroller() : null;
     }
 
     fadedProgressTags () {
@@ -759,7 +732,7 @@
         if (this.isChatDebugMode()) {
             return this.revealHiddenTileForDebug();
         }
-        if (!this.needsEmptyTileWatch()) {
+        if (this.isCompacted() || !this.needsEmptyTileWatch()) {
             return this;
         }
         if (this.progressCompactObserver()) {
@@ -770,6 +743,7 @@
 
     revealHiddenTileForDebug () {
         this.disconnectProgressCompactObserver();
+        this.setIsCompacted(false);
         this.unhideDisplay();
         this.progressTags().forEach(el => {
             if (el.dataset.exit === "1") {
@@ -804,8 +778,8 @@
     }
 
     maybeCompactFadedProgress () {
-        const scrollView = this.scrollView();
-        if (scrollView && scrollView.isInUserScrollSession && scrollView.isInUserScrollSession()) {
+        const scroller = this.chatScroller();
+        if (scroller && scroller.isUserScrolling()) {
             // one retry at a time: every sync during a scroll asks again, and a
             // second addTimeout of the same name arms another timer
             if (!this.hasTimeoutNamed("progressCompact")) {
@@ -828,16 +802,51 @@
         return tileEl.getBoundingClientRect().bottom < root.getBoundingClientRect().top - 1;
     }
 
+    /**
+     * @description A compacted working-line-only reply counts as not
+     * visible, so SvTile.syncFromNode() keeps it hidden. Before, every sync
+     * showed it again until compaction re-hid it (250 ms later during a tap
+     * or scroll): a block above the view flashing in and out, behind Dean's
+     * roll that "jumps way up then back".
+     * @returns {Boolean}
+     * @category Progress
+     */
+    nodeIsVisible () {
+        return !this.isCompacted() && super.nodeIsVisible();
+    }
+
+    /**
+     * @description A compacted reply stays compacted until it has story
+     * text of its own; then it shows, as any content does.
+     * @returns {SvChatMessageTile}
+     * @category Progress
+     */
+    keepCompacted () {
+        if (this.isCompacted() && this.hasStickyUserFacingContent()) {
+            this.setIsCompacted(false);
+        }
+        return this;
+    }
+
     compactFadedProgressTags () {
         if (this.isChatDebugMode()) {
             return this;
         }
-        this.fadedProgressTags().forEach(el => {
-            el.style.transition = "none";
-            el.style.display = "none";
-        });
-        if (!this.hasStickyUserFacingContent() && this.visibleProgressTags().length === 0) {
-            this.hideDisplay();
+        const compact = () => {
+            this.fadedProgressTags().forEach(el => {
+                el.style.transition = "none";
+                el.style.display = "none";
+            });
+            if (!this.hasStickyUserFacingContent() && this.visibleProgressTags().length === 0) {
+                this.hideDisplay();
+                this.setIsCompacted(true);
+            }
+        };
+        const scroller = this.chatScroller();
+        if (scroller) {
+            scroller.willInsertAbove(compact); // the tile is above the view: nothing seen moves
+        } else {
+            compact();
         }
         return this.disconnectProgressCompactObserver();
     }

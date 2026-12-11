@@ -13,57 +13,18 @@
 
     /**
      * Initialize prototype slots for the SvScrollContentView.
-     * @description Sets up the contentMutationObserver slot for the SvScrollView sticksToBottom feature.
      * @category Initialization
      */
     initPrototypeSlots () {
-        /**
-         * @member {MutationObserver} contentMutationObserver - Observer for content mutations, triggers onContentMutations() event.
-         * @category DOM
-         */
-        {
-            const slot = this.newSlot("contentMutationObserver", null);
-            slot.setSlotType("MutationObserver");
-        }
-
-        /**
-         * @member {SvObservation} anchorScrollObservation - Observation for requestAnchorScroll notifications.
-         * @category Notification
-         */
-        {
-            const slot = this.newSlot("anchorScrollObservation", null);
-            slot.setSlotType("SvObservation");
-        }
-
-        /**
-         * @member {SvObservation} anchorReleaseObservation - Observation for requestAnchorRelease notifications.
-         * @category Notification
-         */
-        {
-            const slot = this.newSlot("anchorReleaseObservation", null);
-            slot.setSlotType("SvObservation");
-        }
     }
 
     /**
      * Prepare the view for retirement.
-     * @description Stops the content mutation observer and calls the superclass method.
      * @returns {SvScrollContentView} The current instance.
      * @category Lifecycle
      */
     prepareToRetire () {
         super.prepareToRetire();
-        this.stopContentMutationObserver();
-        const obs = this.anchorScrollObservation();
-        if (obs) {
-            obs.stopWatching();
-            this.setAnchorScrollObservation(null);
-        }
-        const releaseObs = this.anchorReleaseObservation();
-        if (releaseObs) {
-            releaseObs.stopWatching();
-            this.setAnchorReleaseObservation(null);
-        }
         return this;
     }
 
@@ -96,7 +57,8 @@
     }
 
     /**
-     * Set the node for this view.
+     * Set the node for this view: a chat opens at its bottom, and its local
+     * user's sends reach didSendOwnMessage.
      * @param {Object} aNode - The node to set.
      * @returns {SvScrollContentView} The current instance.
      * @category Node Management
@@ -104,154 +66,68 @@
     setNode (aNode) {
         const didChange = this.node() !== aNode;
         super.setNode(aNode);
-
         if (didChange) {
-            // Stop watching old node
-            const oldObs = this.anchorScrollObservation();
-            if (oldObs) {
-                oldObs.stopWatching();
-                this.setAnchorScrollObservation(null);
-            }
-            const oldReleaseObs = this.anchorReleaseObservation();
-            if (oldReleaseObs) {
-                oldReleaseObs.stopWatching();
-                this.setAnchorReleaseObservation(null);
-            }
-
-            if (aNode) {
-                if (aNode.subviewsScrollSticksToBottom && aNode.subviewsScrollSticksToBottom()) {
-                    this.setJustifyContent("flex-end");
-                    const scrollView = this.scrollView();
-                    if (scrollView && scrollView.resetForNewContent) {
-                        scrollView.setSticksToBottom(true);
-                        scrollView.resetForNewContent();
-                    }
-                }
-
-                // Watch for anchor scroll requests from this node
-                const obs = this.watchForNoteFrom("requestAnchorScroll", aNode);
-                this.setAnchorScrollObservation(obs);
-                this.setAnchorReleaseObservation(this.watchForNoteFrom("requestAnchorRelease", aNode));
-                //console.log("[AnchorScroll] SvScrollContentView.setNode() watching requestAnchorScroll from:", aNode.svType());
+            if (aNode && this.isChatNode(aNode)) {
+                this.didOpenChat(aNode);
             }
         }
         return this;
     }
 
+    isChatNode (aNode) {
+        return aNode.subviewsScrollSticksToBottom ? aNode.subviewsScrollSticksToBottom() : false;
+    }
+
     /**
-     * Handles the requestAnchorScroll notification.
-     * Scrolls the target message's tile to the top of the viewport.
-     * @param {SvNotification} aNote - The notification with the target message as info.
+     * A chat was opened in this view: the scroller lands at its bottom.
+     * @param {SvNode} aNode
      * @returns {SvScrollContentView} The current instance.
      * @category Scrolling
      */
-    requestAnchorScroll (aNote) {
-        const targetNode = aNote.info();
+    didOpenChat (aNode) {
+        this.setJustifyContent("flex-end");
         const scrollView = this.scrollView();
-
-        //console.log("[AnchorScroll] requestAnchorScroll received, targetNode:", targetNode ? targetNode.svType() : "null");
-
-        if (!scrollView) {
-            return this;
+        if (scrollView instanceof SvScrollView) {
+            scrollView.setSticksToBottom(true);
+            SvScrollTrace.shared().noteLanding(aNode);
+            scrollView.chatScroller().didOpen();
         }
+        return this;
+    }
 
-        if (!targetNode) {
-            scrollView.anchorOnSubview(null);
-            return this;
-        }
-
-        // Defer to allow view sync to complete — the tile may not exist yet
-        // since notifications fire before the view hierarchy updates
+    /**
+     * Handles the didSendOwnMessage note (delivered by this node view's own
+     * observation of its node, like every note it sends): the scroller puts that message's
+     * tile at the top. Deferred a turn: the note is posted before the views
+     * sync, so the tile may not exist yet.
+     * @param {SvNotification} aNote - Its info is the sent message.
+     * @returns {SvScrollContentView} The current instance.
+     * @category Scrolling
+     */
+    didSendOwnMessage (aNote) {
+        const message = aNote.info();
         this.addWeakTimeout(() => {
-            this.syncFromNodeNow(); // force sync so tile exists
-            const subview = this.subviewForNode(targetNode);
-            //console.log("[AnchorScroll]   after sync, subviewForNode:", subview ? subview.svType() : "null",
-            //    "subviews:", this.subviews().length, "subnodeMap entries:", this._subnodeToSubview ? Object.keys(this._subnodeToSubview).length : 0);
-            if (subview) {
-                scrollView.anchorOnSubview(subview);
+            this.syncFromNodeNow(); // so the tile exists
+            const tile = message ? this.subviewForNode(message) : null;
+            const scroller = this.scrollView() ? this.scrollView().chatScroller() : null;
+            SvScrollTrace.shared().record("sendAsked", { shown: !!tile });
+            if (tile && scroller) {
+                scroller.didSendOwnMessage(tile.element());
             }
         }, 0);
-
-        return this;
-    }
-
-    /**
-     * Handles the requestAnchorRelease notification: the anchored exchange is
-     * over (its response finished streaming), so disengage anchor mode and let
-     * normal stick-to-bottom / reading-position semantics resume. Does not move
-     * the scroll position.
-     * @returns {SvScrollContentView} The current instance.
-     * @category Scrolling
-     */
-    requestAnchorRelease (/*aNote*/) {
-        const scrollView = this.scrollView();
-        if (scrollView && scrollView.releaseAnchor) {
-            scrollView.releaseAnchor();
-        }
         return this;
     }
 
     /**
      * Whether this content view lives inside a stick-to-bottom scroll view.
      * Used by tile selection code to skip native scrollIntoView calls that
-     * would fight the scroll view's intent management.
+     * would fight the chat scroller.
      * @returns {Boolean} Whether the parent scroll view sticks to bottom.
      * @category Hierarchy
      */
     isInStickToBottomScrollView () {
         const scrollView = this.scrollView();
         return !!(scrollView && scrollView.sticksToBottom && scrollView.sticksToBottom());
-    }
-
-    /**
-     * Start the content mutation observer if it hasn't been started yet.
-     * @returns {SvScrollContentView} The current instance.
-     * @category DOM
-     */
-    startContentMutationObserverIfNeeded () {
-        if (!this.contentMutationObserver()) {
-            const observer = new MutationObserver((mutations) => {
-                this.onContentMutations(mutations);
-            });
-
-            this.setContentMutationObserver(observer);
-
-            const observerOptions = {
-                childList: true,
-                subtree: true
-            };
-
-            observer.observe(this.element(), observerOptions);
-        }
-        return this;
-    }
-
-    /**
-     * Stop the content mutation observer.
-     * @returns {SvScrollContentView} The current instance.
-     * @category DOM
-     */
-    stopContentMutationObserver () {
-        const obs = this.contentMutationObserver();
-        if (obs) {
-            obs.disconnect();
-            this.setContentMutationObserver(null);
-        }
-        return this;
-    }
-
-    /**
-     * Handle content mutations.
-     * @param {MutationRecord[]} mutations - The array of mutation records.
-     * @returns {SvScrollContentView} The current instance.
-     * @category Event Handling
-     */
-    onContentMutations (mutations) {
-        const scrollView = this.scrollView();
-        if (scrollView) {
-            scrollView.onContentViewMutations(mutations);
-        }
-        return this;
     }
 
 }.initThisClass());

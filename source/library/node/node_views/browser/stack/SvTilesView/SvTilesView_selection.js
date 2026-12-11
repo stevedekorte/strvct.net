@@ -497,12 +497,9 @@
 
         if (subview) {
             this.selectTileWithNode(subnode);
-            if (this.isInStickToBottomScrollView()) {
-                // This note comes from an explicit user add (SvNode.addAt),
-                // so express it as intent — a native scrollIntoView would
-                // fight the scroll view's intent management
-                this.scrollView().pinToBottom();
-            } else {
+            if (!this.isInStickToBottomScrollView()) {
+                // In stick-to-bottom columns (chat) the chat scroller owns
+                // the scroll position; a native scrollIntoView would fight it
                 subview.scrollIntoView();
             }
             subview.justTap();
@@ -539,8 +536,8 @@
         if (subview) {
             this.selectTileWithNode(subnode);
             if (!this.isInStickToBottomScrollView()) {
-                // In stick-to-bottom columns (chat) the scroll view owns the
-                // scroll position; a native scrollIntoView would fight it
+                // In stick-to-bottom columns (chat) the chat scroller owns
+                // the scroll position; a native scrollIntoView would fight it
                 subview.scrollIntoView();
             }
 
@@ -579,13 +576,13 @@
 
     /**
      * @description Scrolls to the bottom of the view. In stick-to-bottom
-     * columns this routes through the scroll view's intent API; elsewhere it
-     * falls back to a native scrollIntoView of the last tile.
+     * columns that is the chat scroller's "continue to the latest";
+     * elsewhere a native scrollIntoView of the last tile.
      * @returns {SvTilesView_selection} The current instance.
      */
     scrollToBottom () {
         if (this.isInStickToBottomScrollView()) {
-            this.scrollView().pinToBottom();
+            this.scrollView().continueToLatest();
             return this;
         }
 

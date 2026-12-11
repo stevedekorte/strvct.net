@@ -397,6 +397,18 @@
     }
 
     /**
+     * @description Whether a stick-to-bottom scroll of this node's subviews
+     * (a chat) follows them as they grow, or holds still and lets the reader
+     * scroll. A method, like nodeShowsScrollbar; a chat whose replies are
+     * narrated says yes.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    subviewsScrollFollowsGrowth () {
+        return false;
+    }
+
+    /**
      * @description Whether a tap on this node's image (an image well) opens it
      * fitted to the window, in a temporary view a second tap closes
      * (SvImageZoomView). Opt-in, in the nodeShowsScrollbar idiom: a method

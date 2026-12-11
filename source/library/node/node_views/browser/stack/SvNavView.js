@@ -1095,8 +1095,8 @@
         const node = this.node();
         const shows = !!(node && node.nodeShowsScrollbar && node.nodeShowsScrollbar());
         const sv = this.scrollView();
-        if (!sv) {
-            return this;
+        if (!sv || sv.chatScroller()) {
+            return this; // a chat's scroller shows its scrollbar only while the user scrolls
         }
         sv.setCssProperty("scrollbar-width", shows ? "thin" : null);
         sv.setCssProperty("scrollbar-color", shows ? "var(--sv-text-dim) transparent" : null);

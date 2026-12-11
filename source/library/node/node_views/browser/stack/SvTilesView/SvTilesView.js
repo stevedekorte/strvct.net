@@ -388,21 +388,6 @@
      * @returns {SvTilesView}
      * @category Sync
      */
-    didChangeNode () {
-        super.didChangeNode();
-
-        if (this.node() && this.node().nodeTilesStartAtBottom()) {
-            this.setTransition("none");
-            this.setAnimation("none");
-            this.element().style.scrollBehavior = "auto";
-            this.element().offsetHeight; // force reflow
-            this.addWeakTimeout(() => { this.scrollToBottom(); }, 0);
-            //this.tile().last().scrollIntoView();
-        }
-
-        return this;
-    }
-
 
     // --- duplicating tiles ---
 
