@@ -317,6 +317,18 @@
     }
 
     /**
+   * @description The effort level this conversation's requests ask for, on
+   * a provider with an effort control; null leaves it to the chat model's
+   * own level. A subclass whose work wants a different level from its
+   * model's other users overrides this.
+   * @returns {String|null} e.g. "low" | "medium" | "high"
+   * @category Configuration
+   */
+    outputEffort () {
+        return null;
+    }
+
+    /**
    * @description Gets the maximum context token count.
    * @returns {Number} The maximum context token count.
    * @category Configuration

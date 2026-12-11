@@ -65,7 +65,7 @@ async function boot () { const b = (p) => import(pathToFileURL(path.join(strvctR
     // the URL, and until 2026-11-01 the URL always named the service's first
     // model (Gemini 4 Argon): test runs' "Flash" GMs ran on Argon.
     shared.apiKeyOrUserAuthToken = async () => "eyJproxy-token";
-    for (const name of ["gemini-3.8-flash", "gemini-4-argon"]) {
+    for (const name of ["gemini-3.8-flash", "gemini-4-carbon", "gemini-4-neon"]) {
         const model = shared.models().subnodes().find(m => m.modelName() === name);
         const modelRequest = model.newChatRequest();
         const url = await modelRequest.getApiUrl();

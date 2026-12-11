@@ -404,6 +404,12 @@
      * @category UI
      */
     syncBreadCrumbsVisibilityHint () {
+        this.syncBreadCrumbsVisibility();
+        this.syncBreadCrumbsDivider();
+        return this;
+    }
+
+    syncBreadCrumbsVisibility () {
         if (this.hidesBreadCrumbsAtRoot()) {
             this.watchBreadCrumbsHintOwner(null);
             this.applyBreadCrumbsVisible(this.isBelowRoot());
@@ -418,6 +424,33 @@
         this.watchBreadCrumbsHintOwner(owner);
         const wantsCrumbs = owner ? (owner.nodeWantsBreadCrumbs() !== false) : true;
         this.applyBreadCrumbsVisible(wantsCrumbs);
+        return this;
+    }
+
+    /**
+     * @description The width of the line under the breadcrumb bar: none
+     * while a node on this browser's selected path answers false to
+     * nodeWantsBreadCrumbsDivider() (the main browser only, as for the
+     * visibility hint).
+     * @returns {String}
+     * @category UI
+     */
+    breadCrumbsDividerWidth () {
+        const declines = (node) => !!node && node.nodeWantsBreadCrumbsDivider && node.nodeWantsBreadCrumbsDivider() === false;
+        const isDeclined = this.handlesGlobalNavRequests() && this.selectedNodePathArray().some(declines);
+        return isDeclined ? "0px" : "1px";
+    }
+
+    /**
+     * @description Applies the divider hint to a bar that is showing (a
+     * hidden bar has no line; showing it applies the hint).
+     * @returns {SvBrowserView}
+     * @category UI
+     */
+    syncBreadCrumbsDivider () {
+        if (this._appliedCrumbsVisible !== false) {
+            this.breadCrumbsView().setCssProperty("border-bottom-width", this.breadCrumbsDividerWidth());
+        }
         return this;
     }
 
@@ -478,7 +511,7 @@
             crumbs.setMinHeight("55px");
             crumbs.setMaxHeight("55px");
             crumbs.setOpacity(1);
-            crumbs.setCssProperty("border-bottom-width", "1px");
+            crumbs.setCssProperty("border-bottom-width", this.breadCrumbsDividerWidth());
             this.addTimeout(() => {
                 if (this._appliedCrumbsVisible === true) {
                     crumbs.setMaxHeight(null);

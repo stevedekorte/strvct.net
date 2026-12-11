@@ -44,6 +44,9 @@
  *   trailingFlexes whether what follows such a column takes a share of the
  *                 width left over (something after it fills, or is laid
  *                 out downward) or is exactly trailingWidth
+ *   endsTheRow    the column is the chain's last level and fills or takes
+ *                 the full room, so its right edge is the row's: no column
+ *                 follows it for its right border to divide it from
  * }
  *
  * The rules (each is a line in tests/headless/TestLayerAllocation.js):
@@ -253,9 +256,21 @@
     }
 
     /**
+     * @description Whether the level at an index runs to the row's right
+     * edge: it is the last level, and it fills or takes the full room.
+     * @param {Number} index
+     * @returns {Boolean}
+     * @category Allocation
+     */
+    endsTheRowAt (index) {
+        const isLast = index === this.claims().length - 1;
+        return isLast && ["fill", "full"].includes(this.widthRuleAt(index));
+    }
+
+    /**
      * @description The answer for the level at an index.
      * @param {Number} index
-     * @returns {Object} { isHidden, widthRule, targetWidth, fitWidth, trailingWidth, trailingFlexes }
+     * @returns {Object} { isHidden, widthRule, targetWidth, fitWidth, trailingWidth, trailingFlexes, endsTheRow }
      * @category Allocation
      */
     answerAt (index) {
@@ -265,7 +280,8 @@
             targetWidth: this.cappedTargetOf(this.claims()[index]),
             fitWidth: this.fitWidth(),
             trailingWidth: this.trailingWidthAt(index),
-            trailingFlexes: this.trailingFlexesAt(index)
+            trailingFlexes: this.trailingFlexesAt(index),
+            endsTheRow: this.endsTheRowAt(index)
         };
     }
 

@@ -21,7 +21,11 @@
         "Compaction Coordinator",
         "JSON Schema",
         "Cleanup Notes",
-        "Promise-Wrapped Slots"
+        "Promise-Wrapped Slots",
+        "Sv Companion View",
+        "Boot Loading View",
+        "Summary Format",
+        "Calendar Views"
       ]
     },
     {
@@ -33,7 +37,9 @@
         "Tile Views",
         "Accessibility Testing & Tuning",
         "Case Studies",
-        "Records Server"
+        "Records Server",
+        "Table Arrangement",
+        "Navigation Feedback"
       ]
     },
     {

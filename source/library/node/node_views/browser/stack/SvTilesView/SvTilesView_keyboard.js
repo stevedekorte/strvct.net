@@ -241,7 +241,9 @@
             return;
         }
 
-        if (!this.isVertical()) {
+        if (this.isVertical()) {
+            this.moveLeft(); // jump out to the previous column, like Escape (Option is the jump key: Option-Up/Down jump to the first/last tile)
+        } else {
             this.selectFirstTile();
         }
         return false;

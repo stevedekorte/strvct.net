@@ -2,7 +2,7 @@
 
 > Write the domain model. Get the application.
 
-Site build: STRVCT · 2026-11-23 · 018553fb
+Site build: STRVCT · 2026-12-11 · 57810d40
 
 ## Documentation
 
@@ -52,7 +52,9 @@ Site build: STRVCT · 2026-11-23 · 018553fb
 - [Accessibility Testing & Tuning](/docs/Plans/Accessibility%20Testing%20%26%20Tuning/)
 - [Async Final Initialization](/docs/Plans/Async%20Final%20Initialization/)
 - [Async Navigation](/docs/Plans/Async%20Navigation/): Rearchitecting the navigation stack to support asynchronous loading at every level.
+- [Boot Loading View](/docs/Plans/Boot%20Loading%20View/): Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
 - [Browser Cleanup](/docs/Plans/Browser%20Cleanup/)
+- [Calendar Views](/docs/Plans/Calendar%20Views/): Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
 - [Capabilities & Permissions](/docs/Plans/Capabilities%20%26%20Permissions/)
 - [Case Studies](/docs/Plans/Case%20Studies/)
 - [Cleanup Notes](/docs/Plans/Cleanup%20Notes/)
@@ -64,7 +66,12 @@ Site build: STRVCT · 2026-11-23 · 018553fb
 - [Lazy Slots](/docs/Plans/Lazy%20Slots/)
 - [Meta Plan](/docs/Plans/Meta%20Plan/): The order to do the other plans in, why, and what should change in them first.
 - [Naked Objects Issues](/docs/Plans/Naked%20Objects%20Issues/)
+- [Navigation Feedback](/docs/Plans/Navigation%20Feedback/): Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
 - [Promise-Wrapped Slots](/docs/Plans/Promise-Wrapped%20Slots/)
+- [Records Server](/docs/Plans/Records%20Server/): A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
+- [Summary Format Templates](/docs/Plans/Summary%20Format/): Status: phase 1 (template rendering) implemented 2026-08-06; phase 2 (structured editing UI) planned, not started.
+- [Sv Companion View](/docs/Plans/Sv%20Companion%20View/): Node-protocol-driven companion panel (framework side)
+- [Table Arrangement](/docs/Plans/Table%20Arrangement/): Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
 - [Tile Container Views](/docs/Plans/Tile%20Container%20Views/)
 - [Tile Views](/docs/Plans/Tile%20Views/)
 - [Programming Idioms](/docs/Programming%20Idioms/): Recurring patterns and conventions for writing STRVCT code.

@@ -326,6 +326,19 @@
     }
 
     /**
+     * @description Optional divider hint: whether the breadcrumb bar draws
+     * the line under itself while this node is on the selected path. A node
+     * whose own content begins with a ruled row (anchored tabs, say) answers
+     * false, so two lines do not sit one above the other. Must be a method
+     * override returning a value, not a stored slot.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    nodeWantsBreadCrumbsDivider () {
+        return true;
+    }
+
+    /**
      * @description Optional header-items hint: nodes the breadcrumb bar
      * shows, in a row at its right end, while this node is on the selected
      * path. The bar collects them from every node on the path, the root's
@@ -422,6 +435,42 @@
      */
     nodeChildrenLayout () {
         return "column";
+    }
+
+    /**
+     * @description Under a "grid" layout: how many cells a row holds (Plans/
+     * Calendar Views). 0 (the default): as many as fit, each at least
+     * nodeChildrenTileWidth wide. A positive number: exactly that many, of
+     * equal width — a row length that means something (a week's days, a
+     * keypad). A role, read by SvTilesView_grid; a view may decline it.
+     * @returns {Number}
+     * @category Layout
+     */
+    nodeChildrenGridColumnCount () {
+        return 0;
+    }
+
+    /**
+     * @description Whether this node is shown as a label among choices and
+     * cannot itself be chosen (a weekday name above a month's days, a blank
+     * before the 1st). Its tile is not selectable, and a grid's arrow keys
+     * do not land on it.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    nodeIsLabelOnly () {
+        return false;
+    }
+
+    /**
+     * @description As a cell of a grid with a fixed column count: whether it
+     * fills the rest of its row (a "Last day" after the 31st). Ignored where
+     * the row length is not fixed.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    nodeSpansGridRow () {
+        return false;
     }
 
     /**

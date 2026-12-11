@@ -202,7 +202,8 @@
         const frame = frames.get(node);
         const old = oldFrames.get(node);
         const pane = this.anchoredPaneViews().get(node) || this.addAnchoredPaneForNode(node, frame);
-        const boxWidth = (old && duration > 0) ? Math.max(this.anchoredBoxWidth(pane), frame.width) : frame.width;
+        const frameBox = this.anchoredFrameBoxWidth(frame);
+        const boxWidth = (old && duration > 0) ? Math.max(this.anchoredBoxWidth(pane), frameBox) : frameBox;
         this.styleAnchoredPane(pane, frame, boxWidth);
         if (duration > 0) {
             const from = old ? old.left : this.anchoredSlotLeft(node, oldFrames);
@@ -216,6 +217,20 @@
 
     anchoredBoxWidth (pane) {
         return parseFloat(pane.getCssProperty("min-width")) || 0; // the inline style this view wrote
+    }
+
+    /**
+     * @description A frame's box: its width, plus the 1px divider (the
+     * pane's left border, inside the box) for a pane after the first — the
+     * room anchoredFramesFor leaves for it. A box of the bare width left a
+     * 1px hole after every pane but the first, so a divider read as two
+     * lines with the page between them.
+     * @param {Object} frame - { left, width, isFirst }
+     * @returns {Number}
+     * @category Anchored Tabs
+     */
+    anchoredFrameBoxWidth (frame) {
+        return frame.width + (frame.isFirst ? 0 : this.stackView().anchoredLayout().dividerWidth());
     }
 
     /**
@@ -235,7 +250,7 @@
             return after[1].left;
         }
         const last = [...frames.values()].last();
-        return last ? last.left + last.width + (last.isFirst ? 0 : this.stackView().anchoredLayout().dividerWidth()) : 0;
+        return last ? last.left + this.anchoredFrameBoxWidth(last) : 0;
     }
 
     /**
@@ -306,7 +321,7 @@
     settleAnchoredPanes () {
         const frames = this.anchoredPaneFrames();
         if (frames) {
-            frames.forEach((frame, node) => this.styleAnchoredPane(this.anchoredPaneViews().get(node), frame, frame.width));
+            frames.forEach((frame, node) => this.styleAnchoredPane(this.anchoredPaneViews().get(node), frame, this.anchoredFrameBoxWidth(frame)));
             [...this.anchoredExitingPanes().keys()].forEach(pane => this.retireAnchoredPane(pane));
         }
         return this;
@@ -469,7 +484,7 @@
      * skipped by setCssProperty, so re-applying an unchanged frame is free.
      * @param {SvBrowserView} pane
      * @param {Object} frame - { left, width, isFirst }
-     * @param {Number} boxWidth - the frame's width, or wider while it moves
+     * @param {Number} boxWidth - the frame's box (anchoredFrameBoxWidth), or wider while it moves
      * @returns {SvDetailView_anchoredTabs}
      * @category Anchored Tabs
      */

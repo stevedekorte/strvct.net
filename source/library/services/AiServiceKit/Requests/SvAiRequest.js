@@ -65,6 +65,18 @@
         }
 
         /**
+     * @member {String} outputEffort - the effort level this request asks
+     * for, when its conversation chooses one (SvAiConversation.outputEffort);
+     * null leaves it to the chat model's own level.
+     * @category Configuration
+     */
+        {
+            const slot = this.newSlot("outputEffort", null);
+            slot.setSlotType("String");
+            slot.setAllowsNullValue(true);
+        }
+
+        /**
      * @member {Boolean} needsProxy - Whether the request needs a proxy.
      */
         {
@@ -1563,14 +1575,20 @@
 
     /**
    * @category Stopping
-   * @description Returns the stop error
+   * @description Returns the stop error, named after the stop reason:
+   * isOutageError() matches the name against retriableStopReasons(). Unnamed
+   * (plain "Error"), a provider's retriable stop reasons never matched, so
+   * Gemini's MALFORMED_RESPONSE and OTHER, which arrive on an HTTP 200 and
+   * fail only here, were never retried.
    * @returns {Error}
    */
     stopError () {
-        if (this.hasStopError()) {
-            return new Error(this.stopReasonDescription());
+        if (!this.hasStopError()) {
+            return null;
         }
-        return null;
+        const e = new Error(this.stopReasonDescription());
+        e.name = this.stopReason() || e.name;
+        return e;
     }
 
     /**
@@ -1644,7 +1662,7 @@
             return true;
         }
         const e = this.error();
-        if (e && this.retriableStopReasons().has(e.name)) {
+        if (e && this.isRetriableStopError(e)) {
             return true;
         }
         const xhrRequest = this.currentXhrRequest();
@@ -1652,6 +1670,31 @@
             return true;
         }
         return false;
+    }
+
+    /**
+   * @category Error Handling
+   * @description True when e is a retriable stop reason (see stopError,
+   * which names it) and this attempt streamed nothing yet. A retry resets
+   * the text but not what the text already set going: tool calls registered
+   * from it, sentences already narrated. Retrying after any visible text
+   * could apply a tool call twice or narrate a sentence again, so such a
+   * stop ends the turn instead.
+   * @param {Error} e
+   * @returns {boolean}
+   */
+    isRetriableStopError (e) {
+        return this.retriableStopReasons().has(e.name) && !this.didStreamContent();
+    }
+
+    /**
+   * @category Stopping
+   * @description True when this attempt (since any continuation began)
+   * streamed visible text.
+   * @returns {boolean}
+   */
+    didStreamContent () {
+        return String(this.fullContent() || "").length > this.continuationStartIndex();
     }
 
     /**

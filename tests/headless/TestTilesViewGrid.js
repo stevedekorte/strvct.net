@@ -14,7 +14,10 @@
  * - dragging: the placeholder lands after every cell before the pointer in
  *   reading order;
  * - a grid column fills whenever it is shown, as an inline document does;
- * - the hooks that make the list's absolute stacking skip a grid are there.
+ * - the hooks that make the list's absolute stacking skip a grid are there;
+ * - a fixed row length (nodeChildrenGridColumnCount), a cell that fills the
+ *   rest of its row (nodeSpansGridRow), label cells the arrow keys skip
+ *   (nodeIsLabelOnly), and the container's role (Plans/Calendar Views).
  *
  * Usage (from the strvct root):
  *   node tests/headless/TestTilesViewGrid.js
@@ -57,8 +60,8 @@ function nodeStub (layout, cellWidth) {
     };
 }
 
-/** A grid of `count` tiles, `columns` to a row, with `selected` selected. */
-function gridStub (count, columns, selected) {
+/** A grid of `count` tiles, `columns` to a row, with `selected` selected; `labels` are the indexes of label cells. */
+function gridStub (count, columns, selected, labels = [], spanning = [], wraps = false) {
     const p = proto();
     const g = {
         selected: selected,
@@ -73,10 +76,13 @@ function gridStub (count, columns, selected) {
             g.selected = 0;
         },
         gridColumnCount: () => columns,
+        isLabelOnlyTileAt: (i) => labels.includes(i),
+        gridSpansList: () => Array.from({ length: count }, (_, i) => spanning.includes(i)),
+        gridWrapsRows: () => wraps,
         moveLeft: () => g.moved.push("left"),
         moveRight: () => g.moved.push("right")
     };
-    ["selectGridTileByOffset", "moveGridRows", "moveGridLeft", "moveGridRight"].forEach(name => {
+    ["selectGridTileAt", "selectGridTileByOffset", "gridIndexAt", "gridPlacements", "gridPlacementsFor", "moveGridRows", "moveGridLeft", "moveGridRight"].forEach(name => {
         g[name] = p[name].bind(g);
     });
     return g;
@@ -136,6 +142,79 @@ async function main () {
     g.moveGridRows(1);
     check(g.selected === 0, "with nothing selected, a key selects the first cell");
 
+    console.log("\nA fixed row length (Plans/Calendar Views)");
+    const hint = (n) => p.gridColumnCountHint.call({ node: () => ({ nodeChildrenGridColumnCount: () => n }) });
+    check(hint(7) === 7, "a node's nodeChildrenGridColumnCount fixes the row length");
+    check(hint(0) === 0 && hint(-3) === 0 && hint("7") === 0, "0, a negative or a non-number means as many as fit");
+    check(p.gridCellColumnFor(3, 7, true) === "4 / -1", "a spanning cell in the 4th column fills from there to the row's end");
+    check(p.gridCellColumnFor(0, 7, true) === "1 / -1", "a spanning cell that starts a row fills the whole row");
+    check(p.gridCellColumnFor(3, 7, false) === null, "a cell that does not span is placed by the grid");
+    check(p.gridCellColumnFor(3, 0, true) === null, "and nothing spans where the row length is not fixed");
+
+    console.log("\nCells after a spanning cell (the days, \"Last day\", \"No selection\")");
+    const spans = Array.from({ length: 33 }, (_, i) => i >= 31);
+    const places = p.gridPlacementsFor(spans, 7);
+    check(places[31].row === 4 && places[31].col === 3 && places[31].lastCol === 6, "\"Last day\" fills the 5th row from the 4th column");
+    check(places[32].row === 5 && places[32].col === 0 && places[32].lastCol === 6, "the cell after it starts the next row, and fills it");
+    check(p.gridCellColumnFor(places[32].col, 7, true) === "1 / -1", "so it is placed from the 1st column, not the 5th (its index alone said the 5th)");
+    const marks = (place) => {
+        const attrs = new Set();
+        p.markGridEdges({ setAttribute: (k) => attrs.add(k), removeAttribute: (k) => attrs.delete(k) }, place, 7);
+        return [...attrs].sort().join(",");
+    };
+    check(marks(places[0]) === "data-grid-left,data-grid-top", "the first cell is on the top and left edges");
+    check(marks(places[6]) === "data-grid-right,data-grid-top", "the 7th is on the top and right edges");
+    check(marks(places[31]) === "data-grid-right", "\"Last day\" reaches the right edge");
+    check(marks(places[32]) === "data-grid-left,data-grid-right", "a full-row cell is on both side edges");
+    check(marks(places[10]) === "", "an inner cell is on no edge");
+    g = gridStub(33, 7, 27, [], [31, 32]);
+    g.moveGridRows(1);
+    check(g.selected === 31, "down from the 28th lands on \"Last day\", which covers its column");
+    g.moveGridRows(1);
+    check(g.selected === 32, "down again, on the cell below it");
+    g.moveGridRows(-1);
+    check(g.selected === 28, "up from it, to the cell above its first column (the 29th)");
+    g = gridStub(33, 7, 32, [], [31, 32]);
+    g.moveGridLeft();
+    check(g.selected === 32 && g.moved[0] === "left", "left from the start of its row goes back a column");
+    g = gridStub(33, 7, 31, [], [31, 32]);
+    g.moveGridRight();
+    check(g.selected === 31 && g.moved[0] === "right", "right from \"Last day\" (its row's end) goes into the opened column");
+
+    console.log("\nLabel cells are not stops (7 to a row, the first 9 are labels)");
+    const labels = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    g = gridStub(40, 7, 9, labels);
+    g.moveGridLeft();
+    check(g.selected === 9 && g.moved.length === 0, "left onto a label stays put");
+    g = gridStub(40, 7, 10, labels);
+    g.moveGridRows(-1);
+    check(g.selected === 10, "up onto a label stays put");
+    g.moveGridRows(1);
+    check(g.selected === 17, "down from there moves a row");
+    g = gridStub(40, 7, 9, labels);
+    g.moveGridRight();
+    check(g.selected === 10, "right onto a day moves");
+
+    console.log("\nA grid of choices wraps left and right between rows (7 to a row)");
+    g = gridStub(33, 7, 7, [], [31], true);
+    g.moveGridLeft();
+    check(g.selected === 6 && g.moved.length === 0, "left from the 8th goes to the 7th, not back a column");
+    g.moveGridRight();
+    check(g.selected === 7 && g.moved.length === 0, "right from the 7th goes to the 8th");
+    g = gridStub(33, 7, 0, [], [31], true);
+    g.moveGridLeft();
+    check(g.selected === 0 && g.moved[0] === "left", "left from the first cell goes back a column");
+    g = gridStub(32, 7, 31, [], [31], true);
+    g.moveGridRight();
+    check(g.selected === 31 && g.moved.length === 0, "right from the last cell stays");
+    const wraps = (role) => p.gridWrapsRows.call({ containerAriaRole: () => role });
+    check(wraps("listbox") === true && wraps("list") === false, "only a listbox wraps; other grids keep row ends for their columns");
+
+    console.log("\nThe container's role");
+    const role = (node) => SvGlobals.get("SvTilesView").prototype.containerAriaRole.call({ node: () => node });
+    check(role({ nodeChildrenAriaRole: () => "listbox" }) === "listbox", "a node may name its children's container role");
+    check(role({ nodeChildrenAriaRole: () => null }) === "list" && role(null) === "list", "otherwise a list");
+
     console.log("\nWhere a drag lands");
     const cell = rect(100, 100, 50, 50); // x 100–150, y 100–150
     check(p.gridCellIsBefore(cell, point(10, 200)) === true, "a cell on a row above the pointer comes before it");
@@ -155,7 +234,9 @@ async function main () {
         const s = src.slice(src.indexOf(sig));
         return s.slice(0, s.indexOf("\n    }\n"));
     };
-    check(/syncGridLayout\(\)/.test(body(read("SvTilesView.js"), "    syncFromNode () {")), "syncFromNode applies the grid");
+    const tilesSync = body(read("SvTilesView.js"), "    syncFromNode () {");
+    check(/syncGridLayout\(\)/.test(tilesSync), "syncFromNode applies the grid");
+    check(/super\.syncFromNode\(\);\s*this\.syncGridCells\(\)/.test(tilesSync), "and places spanning cells after the tiles are synced");
     const orientation = read("SvTilesView_orientation.js");
     check(/isGridLayout\(\)/.test(body(orientation, "    stackTiles () {")) && /isGridLayout\(\)/.test(body(orientation, "    unstackTiles () {")), "a grid's cells are never stacked absolutely");
     const drag = read("SvTilesView_dragViewProtocol.js");
