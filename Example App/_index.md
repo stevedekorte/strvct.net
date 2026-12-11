@@ -1,10 +1,10 @@
 # Example App
 
-A complete contacts application in five small classes, with no view code beyond creating the browser.
+A complete contacts application in four classes, with zero view code.
 
 ## Overview
 
-This walkthrough builds a working contacts app from scratch to show how the pieces of STRVCT fit together. The app lets you create contacts with name, email, phone, and notes fields — all editable, navigable, and persisted to IndexedDB automatically. The entire application is five small classes and a few configuration files.
+This walkthrough builds a working contacts app from scratch to show how the pieces of STRVCT fit together. The app lets you create contacts with name, email, phone, and notes fields — all editable, navigable, and persisted to IndexedDB automatically. The entire application is four small classes and a few configuration files.
 
 ## The Model
 
@@ -112,11 +112,6 @@ The root model node. This is the top of the object hierarchy that becomes the na
 
     initPrototypeSlots () {
         {
-            const slot = this.newSlot("app", null);
-            slot.setSlotType("ContactsApp");
-            slot.setShouldStoreSlot(false);
-        }
-        {
             const slot = this.newSlot("contacts", null);
             slot.setFinalInitProto(Contacts);
             slot.setIsSubnode(true);
@@ -133,39 +128,13 @@ The root model node. This is the top of the object hierarchy that becomes the na
 }.initThisClass());
 ```
 
-The root extends `SvModel`, which receives the app's lifecycle calls (going online or offline, suspending, terminating). The app hands itself to its model with `setApp()` when the store opens, so the model declares an `app` slot; it is not stored.
+The root extends `SvModel`, which receives the app's lifecycle calls (going online or offline, suspending, terminating) and can reach the running app with `app()`.
 
 `setFinalInitProto(Contacts)` tells the framework to create a `Contacts` instance during initialization — but only if one wasn't already loaded from storage. This is the key mechanism that makes the three-phase lifecycle work: on first run, the `Contacts` node is created fresh; on subsequent loads, it's restored from IndexedDB with all its data intact. `setIsSubnode(true)` places it in the navigation hierarchy, and `setShouldStoreSlot(true)` stores the reference to it.
 
-### ContactsUserInterface
-
-The user interface decides how the model is shown. A web app shows it in a browser view, the column navigation every STRVCT app uses:
-
-```javascript
-(class ContactsUserInterface extends SvWebUserInterface {
-
-    async setup () {
-        await super.setup();
-        const browser = SvBrowserView.clone();
-        browser.setNode(this.app().model());
-        browser.syncFromNode();
-        this.documentBodyView().addSubview(browser);
-        return this;
-    }
-
-    appDidInit () {
-        super.appDidInit();
-        SvBootLoadingView.shared().asyncClose();
-    }
-
-}.initThisClass());
-```
-
-This is the only place the app touches the view layer: it creates one framework view, pointed at the model, and closes the loading screen once the app is ready. Everything inside the browser view is generated from the nodes.
-
 ### ContactsApp
 
-The application class declares which model and user interface to use:
+The application class declares which model to use:
 
 ```javascript
 (class ContactsApp extends SvApp {
@@ -179,23 +148,14 @@ The application class declares which model and user interface to use:
 
     initPrototype () {
         this.setName("Contacts");
-        this.setUserInterfaceClassName("ContactsUserInterface");
     }
 
 }.initThisClass());
 ```
 
-`overrideSlot("model")` tells the base `SvApp` to use `ContactsModel` as the root, and `setUserInterfaceClassName` names the UI (the default, `SvUserInterface`, shows nothing). The framework handles the rest: opening the store, creating or loading the model, setting up the UI, and wiring synchronization.
+That's the entire app class. `overrideSlot("model")` tells the base `SvApp` to use `ContactsModel` as the root. The framework handles everything else: starting the app once the page has loaded (the page's one `SvApp` subclass is run), opening the store, creating or loading the model, showing it in a column browser, and wiring synchronization.
 
-### _init.js
-
-Loading the classes does not start the app. The last file loaded starts it:
-
-```javascript
-setTimeout(() => {
-    ContactsApp.shared().run();
-}, 1);
-```
+An app that wants a different presentation names its own user interface class in `initPrototype` with `setUserInterfaceClassName(...)`, usually a subclass of `SvWebUserInterface` that overrides `setupBrowser()`.
 
 ## Project Files
 
@@ -208,9 +168,7 @@ The import manifest tells the build system which files to include, in load order
     "Contact.js",
     "Contacts.js",
     "ContactsModel.js",
-    "ContactsUserInterface.js",
-    "ContactsApp.js",
-    "_init.js"
+    "ContactsApp.js"
 ]
 ```
 
@@ -262,7 +220,7 @@ This produces `build/_index.json` (metadata) and `build/_cam.json.zip` (compress
 
 ## What You Get
 
-From these classes, the framework generates:
+From these four classes, the framework generates:
 
 - A navigable list of contacts with add and reorder support
 - Editable inspector fields for each contact's properties
@@ -271,7 +229,7 @@ From these classes, the framework generates:
 - Keyboard navigation, breadcrumbs, and responsive column compaction
 - Slide-to-delete on contacts
 
-No view classes were written beyond pointing one framework view at the model. No event handlers. No storage code. No routing. The domain model is the application.
+No view classes were written. No event handlers. No storage code. No routing. The domain model is the application.
 
 ## Adding Cloud Sync
 

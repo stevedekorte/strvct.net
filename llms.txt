@@ -2,7 +2,7 @@
 
 > Write the domain model. Get the application.
 
-Site build: STRVCT · 2026-12-10 · 0af0eca7
+Site build: STRVCT · 2026-12-10 · 07485801
 
 ## Documentation
 
@@ -101,7 +101,7 @@ Site build: STRVCT · 2026-12-10 · 0af0eca7
 
 ## Example App
 
-- [Example App](/Example%20App/): A complete contacts application in five small classes, with no view code beyond creating the browser.
+- [Example App](/Example%20App/): A complete contacts application in four classes, with zero view code.
 
 ## FAQ
 

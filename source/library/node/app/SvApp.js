@@ -76,7 +76,10 @@
         }
 
         /**
-         * @member {String} userInterfaceClassName
+         * @member {String} userInterfaceClassName - the UI to run: by default
+         * SvWebUserInterface in a browser (the model shown in a column
+         * browser) and SvUserInterface elsewhere. An app names its own in
+         * initPrototype.
          * @category UI
          */
         {
@@ -172,6 +175,39 @@
      */
     initPrototype () {
         this.setIsDebugging(true);
+        if (SvPlatform.isBrowserPlatform()) {
+            this.setUserInterfaceClassName("SvWebUserInterface");
+        }
+    }
+
+    /**
+     * @description The app class a page runs: the one subclass of SvApp
+     * with no subclasses of its own, or null if there is none or more than
+     * one (then the page starts its app itself).
+     * @returns {Function|null}
+     * @category Lifecycle
+     */
+    static loadedAppClass () {
+        const leaves = SvApp.descendantClasses().filter(aClass => aClass.childClasses().size === 0);
+        return leaves.length === 1 ? leaves[0] : null;
+    }
+
+    /**
+     * @description Runs the loaded app, if there is exactly one: called by
+     * the boot loader in a browser once every resource is loaded, so a web
+     * app needs no start script. Running is idempotent, so an app that also
+     * starts itself is not run twice.
+     * @returns {Promise<SvApp|null>}
+     * @category Lifecycle
+     */
+    static async asyncRunLoadedApp () {
+        const appClass = this.loadedAppClass();
+        if (!appClass) {
+            return null;
+        }
+        const app = appClass.shared();
+        await app.run();
+        return app;
     }
 
     /**
@@ -506,7 +542,6 @@
             await this.openStore();
         }
         this.setModel(this.store().rootObject());
-        this.model().setApp(this);
         this.bootPerfMark("storeOpened");
         try {
             // instantiated vs stored: the direct measure of lazy-slot adoption.

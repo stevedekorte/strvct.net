@@ -28,6 +28,12 @@
             slot.setSlotType("SvNoticeBarView");
             slot.setAllowsNullValue(true);
         }
+        {
+            const slot = this.newSlot("browser", null); // the column browser showing the model (setupBrowser)
+            slot.setSlotType("SvBrowserView");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+        }
     }
 
     init () {
@@ -47,12 +53,52 @@
         if (typeof SvWebBrowserWindow !== "undefined" && !SvWebBrowserWindow.shared().isOnline()) {
             this.app().onAppDidGoOffline();
         }
+        this.closeLoadingViewWhenReady();
         return this;
     }
 
     async setup () {
         this.setupLifecycleListeners();
+        this.setupBrowser();
         return this;
+    }
+
+    /**
+     * @description Shows the model in a column browser filling the page. An
+     * app with more to show (overlays, its own first navigation) overrides
+     * this.
+     * @returns {SvWebUserInterface}
+     * @category Views
+     */
+    setupBrowser () {
+        const browser = SvBrowserView.clone();
+        this.setBrowser(browser);
+        browser.setNode(this.app().model());
+        browser.syncFromNode();
+        this.documentBodyView().addSubview(browser);
+        return this;
+    }
+
+    /**
+     * @description Closes the boot loading view once the app has finished
+     * initializing. An app that closes it later (after its first navigation
+     * renders, say) overrides this.
+     * @category Views
+     */
+    closeLoadingViewWhenReady () {
+        this.asyncCloseLoadingView();
+    }
+
+    /**
+     * @description Closes the boot loading view after the next render, so
+     * the first view is painted before the view is closed.
+     * @returns {Promise}
+     * @category Views
+     */
+    async asyncCloseLoadingView () {
+        await SvPlatform.asyncWaitForNextRender();
+        SvResourceManager.shared().updateBar();
+        await SvBootLoadingView.shared().asyncClose();
     }
 
     /**
