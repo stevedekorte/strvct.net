@@ -343,6 +343,11 @@
             this.setAriaRole(this.containerAriaRole());
             this.setAriaLabel(this.ariaLabel());
             this.setAriaLive(this.ariaLive());
+            // Theming: the node's class, so a theme can style one kind of
+            // list ([data-node-type="SvDayOfMonthField"]). An attribute, not
+            // a class: tiles already carry their node's class, and a rule
+            // for the field's tile must not also match its list.
+            this.setAttribute("data-node-type", node.svType());
         }
 
         /*

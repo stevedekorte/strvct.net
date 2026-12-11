@@ -122,6 +122,34 @@ As built (2026-12-10):
 - **Week start is configuration for now**: `firstWeekday` ("MO", iCalendar's default, or "SU"), set by the app. Deriving it from the locale waits for step 5, which needs it for the month grid anyway; `SvI18n` holds a language, not a region, so it cannot answer that yet.
 - **The field posts no update when it syncs.** It is a subnode of its target, so an update would bubble to the target and come back as another sync. The first browser run caught that loop; the headless test cannot.
 
+### Theming the pickers
+
+A theme styles the pickers through tokens and selectors; no view code. Built 2026-12-11.
+
+| Element | Selector |
+|---|---|
+| One field's grid | `[data-node-type="SvDayOfMonthField"]`: every list carries its node's type (an attribute, so a rule for the field's own tile, `.SvDayOfMonthField`, does not also match its list) |
+| Any picker grid | `.SvGridTiles[role="listbox"]` |
+| A cell | `[role="option"]` |
+| One option | `[data-option-value="-1"]` ("Last day"), `[data-option-value="15"]`: set for numbers and short strings |
+| The pick | `[aria-selected="true"]` |
+| The keyboard cursor | `:focus-visible` (shown only while the keyboard is in use) |
+| Cells on the outer edge | `[data-grid-top]`, `[data-grid-left]`, `[data-grid-right]` |
+
+| Token | Default | Meaning |
+|---|---|---|
+| `--sv-option-grid-rule` | `--sv-hairline` | the lines between cells |
+| `--sv-option-grid-edge-rule` | the rule | the outer top, left and right lines (`transparent` to use the column's own) |
+| `--sv-option-grid-margin` | `6px` | the margin around the grid (`0` with the above to run flush) |
+| `--sv-selection-active-bg` | theme | the pick's fill |
+| `--sv-focus-ring-color` | `currentColor` | the cursor's outline |
+
+For example, "Last day" in italics in the day-of-month picker only:
+
+```css
+[data-node-type="SvDayOfMonthField"] > [role="option"][data-option-value="-1"] { font-style: italic; }
+```
+
 ### 5. Later: a month grid for a full date
 
 `SvDateField`'s picker becomes the lazy tree above in place of today's fixed year → month → day lists: a window of years, then a year's months, then a month's days (a header row of weekday names and blanks, both `isLabelOnly`, then the days, with previous, next and today). Each level is an options grid where the UI draws grids, and a column of the Miller-column navigation where it does not.
