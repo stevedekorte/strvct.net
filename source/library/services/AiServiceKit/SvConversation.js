@@ -408,12 +408,6 @@
         // EARLIER messages (the story visibly moved past them) — re-derive
         this.scheduleDisplayLifetimeSweep();
         this.chatInputNode().setValueIsEditable(true);
-        // The anchored exchange is over once a user-visible response finishes
-        // streaming — release the scroll anchor (drops the spare padding; the
-        // reading position is still held) — a no-op when not anchored.
-        if (aMsg.isResponse && aMsg.isResponse() && aMsg.isVisibleToUser && aMsg.isVisibleToUser()) {
-            this.requestAnchorRelease();
-        }
         if (aMsg.error() === null) {
             //const pmsg = aMsg.previousMessage()
             /*
@@ -512,7 +506,7 @@
         const m = this.newMessage();
         m.setContent(v);
         m.setIsComplete(true);
-        this.requestAnchorOnMessage(m);
+        this.noteOwnMessageSent(m);
     //this.chatInputNode().setValueIsEditable(false)
     }
 
@@ -576,34 +570,19 @@
         // for subclasses to override
     }
 
-    // --- anchor scroll ---
+    // --- own messages ---
 
     /**
-   * @description Posts a requestAnchorScroll notification asking the view to scroll
-   * the given message to the top of the viewport. This disengages auto-scroll
-   * so the user can read at their own pace while new content grows below.
-   * Posted only for a message the LOCAL user just sent from the chat input —
-   * not when a turn starts — so another player's message, a roll or choice
-   * answer, a deferred turn and error recovery never move this device's view.
-   * @param {Object} aMessage - The message node to anchor at the top of the viewport, or null for top.
+   * @description Announces that the LOCAL user just sent this message from
+   * the chat input (a didSendOwnMessage note); the chat's view puts it at the
+   * top. Not posted when a turn starts, so another player's message, a roll
+   * or choice answer, a deferred turn and error recovery never move this
+   * device's view.
+   * @param {Object} aMessage - The message just sent.
    * @category Scrolling
    */
-    requestAnchorOnMessage (aMessage) {
-        //console.log("[AnchorScroll] SvConversation.requestAnchorOnMessage() posting requestAnchorScroll, target:", aMessage ? aMessage.svType() : "null");
-        this.postNoteNamed("requestAnchorScroll", aMessage);
-    }
-
-    /**
-   * @description Posts a requestAnchorRelease notification asking the view to
-   * disengage anchor mode (without moving the scroll position). Posted when a
-   * user-visible response completes: the anchor exists to hold the reading
-   * position WHILE the response streams; holding it afterwards makes every
-   * later content mutation (e.g. a progressive image's preview frames) keep
-   * re-pinning the viewport to the anchor point, fighting the user's scrolling.
-   * @category Scrolling
-   */
-    requestAnchorRelease () {
-        this.postNoteNamed("requestAnchorRelease");
+    noteOwnMessageSent (aMessage) {
+        this.postNoteNamed("didSendOwnMessage", aMessage);
     }
 
     // --- enable / disable input ---
