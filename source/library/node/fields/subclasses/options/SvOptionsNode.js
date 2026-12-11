@@ -206,44 +206,21 @@
     }
 
     /**
-     * @description Whether the picker offers "No selection": with a single
-     * pick, when the slot it sets accepts null and the items have no null
-     * value of their own. A second click on the pick never clears it (that
-     * gesture was invisible), so clearing is this visible option instead.
+     * @description Whether every option may be unpicked, leaving no pick: a
+     * second tap on the pick clears it. Always with multiple picks; with one,
+     * only if the slot it sets accepts null. Otherwise the cleared value
+     * would be null, which the slot replaces with its initial value (a second
+     * tap on the 22nd chose the 15th), so the pick stays. A target that is a
+     * method, not a slot, decides itself.
      * @returns {Boolean}
      * @category Picks
      */
-    offersNoSelection () {
+    allowsNoPick () {
         if (this.allowsMultiplePicks()) {
-            return false;
+            return true;
         }
         const slot = this.targetSlot();
-        if (!slot || !slot.allowsNullValue()) {
-            return false;
-        }
-        const items = this.computedValidItems() || [];
-        return !items.some(item => this.itemForValue(item).value === null);
-    }
-
-    /**
-     * @description The "No selection" option: null, filling the rest of its
-     * row in a grid.
-     * @returns {Object}
-     * @category Picks
-     */
-    noSelectionItem () {
-        return { label: "No selection", subtitle: null, value: null, spansGridRow: true };
-    }
-
-    /**
-     * @description The items shown as options: the valid items, then "No
-     * selection" when the picker offers it.
-     * @returns {Array}
-     * @category Picks
-     */
-    shownItems () {
-        const items = this.computedValidItems();
-        return this.offersNoSelection() ? items.concat([this.noSelectionItem()]) : items;
+        return slot ? slot.allowsNullValue() : true;
     }
 
     /**
@@ -843,8 +820,8 @@
             this.removeAllSubnodes();
             const validItems = this.computedValidItems();
 
-            // setup the subnodes (the valid items and, if offered, "No selection")
-            this.shownItems().forEach(v => {
+            // setup the subnodes
+            validItems.forEach(v => {
                 const item = this.itemForValue(v);
                 const newNode = this.addOptionNodeForDict(item);
                 newNode.setCanDelete(false);

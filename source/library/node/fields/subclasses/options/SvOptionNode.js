@@ -183,8 +183,8 @@
             return this;
         }
         const options = this.optionsNode();
-        if (this.isPicked() && options && !options.allowsMultiplePicks()) {
-            return this; // a single pick is changed by picking another (or "No selection"), never cleared by a second click
+        if (this.isPicked() && options && !options.allowsNoPick()) {
+            return this; // the one pick of a picker that cannot be empty stays picked
         }
         this.setIsPicked(!this.isPicked());
         return this;
