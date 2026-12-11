@@ -171,7 +171,7 @@
      * @category Attention
      */
     bringsArrivalsIntoView () {
-        return true;
+        return this.followsNarration();
     }
 
     /**

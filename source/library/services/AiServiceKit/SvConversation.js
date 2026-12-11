@@ -50,6 +50,7 @@
    */
     initPrototype () {
         this.addProtocol(SvConversationMessageDelegateProtocol); // its messages' delegate
+        this.addProtocol(SvNarratedContentProtocol); // followed by its scroll view only while narrated here
         this.setCanDelete(true);
         this.setNodeCanEditTitle(true);
         this.setTitle("Untitled");
@@ -577,6 +578,24 @@
     }
 
     // --- anchor scroll ---
+
+    /**
+   * @description SvNarratedContentProtocol (SvScrollView.followsNarration):
+   * whether this conversation is followed as it is narrated on this device:
+   * its narration controller is on and plays here. When not, the view moves
+   * only for the local user's send (a snap). An assistant's controller is on
+   * while its voice toggle is, so an assistant is followed only while it
+   * speaks; a conversation with no narration controller never is.
+   * @returns {Boolean}
+   * @category Scrolling
+   */
+    subviewsFollowNarration () {
+        const controller = typeof this.narrationController === "function" ? this.narrationController() : null;
+        if (!controller || typeof controller.isEnabled !== "function" || !controller.isEnabled()) {
+            return false;
+        }
+        return typeof controller.playsHere !== "function" || controller.playsHere();
+    }
 
     /**
    * @description Posts a requestAnchorScroll notification asking the view to scroll

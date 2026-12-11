@@ -71,6 +71,11 @@
  * the bottom" = within computeScrollTolerance() px of the natural end, the
  * padding not counted).
  *
+ * Narration decides the motion (followsNarration): with narration off on this
+ * device nothing follows at all; a send snaps its message to the top, and
+ * everything after it appears in place, with a line in the strip for what
+ * lands off screen.
+ *
  * One scroll owner: while a glide (glideTo) is in flight, geometry passes only
  * adjust the padding; nothing else writes scrollTop. No programmatic move goes
  * past the natural end.
@@ -1639,7 +1644,23 @@
      * @category Configuration
      */
     sendGlides () {
-        return true;
+        return this.followsNarration();
+    }
+
+    /**
+     * @description Whether the content is followed as it is narrated on this
+     * device (SvNarratedContentProtocol; content that does not conform is
+     * followed, as before). When it is not, nothing moves the view by
+     * itself: a send snaps to the top, and what appears later (a roll card, a
+     * picture) gets its line in the strip instead of a glide.
+     * @returns {Boolean}
+     * @category Configuration
+     */
+    followsNarration () {
+        const cv = this.contentView();
+        const node = cv && cv.node ? cv.node() : null;
+        const narrated = !!node && node.conformsToProtocol(SvNarratedContentProtocol); // a content view's node: always an SvNode
+        return !narrated || node.subviewsFollowNarration();
     }
 
     /**

@@ -82,7 +82,7 @@
      * @category Following
      */
     followsReveals () {
-        return true;
+        return this.followsNarration();
     }
 
     /**
