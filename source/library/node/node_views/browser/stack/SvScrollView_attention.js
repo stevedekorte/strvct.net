@@ -234,12 +234,70 @@
     // --- unseen lines ---
 
     /**
+     * @description A placed element (a picture inside a reply) is on show:
+     * the first time its key is seen, it is revealed (revealPlacedElement),
+     * unless the view is still landing (loading, not news). Later showings of
+     * the same key (a rebuilt tile, a rewritten value) are not news either.
+     * @param {Element} element
+     * @param {String} key
+     * @param {String} label - e.g. "Picture"
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    notePlacedElementShown (element, key, label) {
+        const shown = this.shownPlacedKeys();
+        if (shown.has(key)) {
+            return this;
+        }
+        shown.add(key);
+        if (!this.isLanding()) {
+            this.revealPlacedElement(element, label);
+        }
+        return this;
+    }
+
+    /**
+     * @description Something placed inside a tile (a picture in a reply) has
+     * just been shown: followed like revealed text while the reader follows
+     * the narration; otherwise, if it is off screen, noted as unseen with its
+     * line.
+     * @param {Element} element
+     * @param {String} label - e.g. "Picture"
+     * @returns {SvScrollView}
+     * @category Attention
+     */
+    revealPlacedElement (element, label) {
+        if (this.isFollowing() && this.followsNarration()) {
+            this.keepElementInView(element);
+        } else {
+            this.addUnseenNode({ element, label, isPlacedElement: true });
+        }
+        return this;
+    }
+
+    /**
+     * @description A placed element's top and height in content coordinates.
+     * @param {Element} element
+     * @param {Object} geometry
+     * @returns {Object} { top, height }
+     * @category Attention
+     */
+    placedElementBox (element, geometry) {
+        const r = element.getBoundingClientRect();
+        const v = this.element().getBoundingClientRect();
+        return { top: r.top - v.top + geometry.scrollTop, height: r.height };
+    }
+
+    /**
      * @description The node's line, or null.
      * @param {SvNode} node
      * @returns {String|null}
      * @category Attention
      */
     labelForNode (node) {
+        if (node.isPlacedElement) { // an entry revealPlacedElement made, not a node
+            return node.label;
+        }
         const label = this.seeksAttention(node) ? node.nodeUnseenLabel() : null;
         return label || null;
     }
@@ -271,6 +329,13 @@
             return this;
         }
         this.setUnseenNodes(unseen.filter((node) => {
+            if (node.isPlacedElement) {
+                if (!node.element.isConnected) {
+                    return false;
+                }
+                const box = this.placedElementBox(node.element, geometry);
+                return this.clearFractionFor(box.top, box.height, geometry) < 0.6;
+            }
             const tile = this.tileForNode(node);
             if (!tile) {
                 return false;
@@ -299,21 +364,36 @@
     }
 
     /**
+     * @description Where an unseen entry is, in content coordinates: a node's
+     * tile, or an element placed inside one; null if its tile is gone.
+     * @param {SvNode|Object} entry - a node, or { element, label, isPlacedElement }
+     * @param {Object} geometry
+     * @returns {Object|null} { top, height }
+     * @category Attention
+     */
+    unseenEntryBox (entry, geometry) {
+        if (entry.isPlacedElement) {
+            return this.placedElementBox(entry.element, geometry);
+        }
+        const tile = this.tileForNode(entry);
+        return tile ? { top: tile.element().offsetTop, height: tile.element().offsetHeight } : null;
+    }
+
+    /**
      * @description A tap on the line: one glide to the first unseen tile. A
      * deliberate move by the reader, so they stay a reader.
      * @returns {SvScrollView}
      * @category Attention
      */
     revealFirstUnseen () {
-        const node = this.unseenNodes()[0];
-        const tile = node ? this.tileForNode(node) : null;
-        if (!tile) {
+        const entry = this.unseenNodes()[0];
+        const g = entry ? this.scrollGeometry() : null;
+        const box = entry ? this.unseenEntryBox(entry, g) : null;
+        if (!box) {
             return this;
         }
-        const g = this.scrollGeometry();
-        const e = tile.element();
-        const target = Math.min(e.offsetTop - this.followMarginPx(),
-            e.offsetTop + e.offsetHeight - (g.clientHeight - this.stripClearancePx()));
+        const target = Math.min(box.top - this.followMarginPx(),
+            box.top + box.height - (g.clientHeight - this.stripClearancePx()));
         this.setIsFollowing(false);
         this.glideTo(Math.max(0, Math.min(target, g.scrollHeight - g.clientHeight)), this.linkGlideMs(), g.scrollTop);
         return this;

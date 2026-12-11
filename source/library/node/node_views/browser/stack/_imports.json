@@ -6,6 +6,7 @@
     "SvNavView.js",
     "SvReaderAttentionProtocol.js",
     "SvNarratedContentProtocol.js",
+    "SvInlineFigureSourceProtocol.js",
     "SvScrollTrace.js",
     "SvScrollView.js",
     "SvScrollView_follow.js",

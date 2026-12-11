@@ -38,6 +38,11 @@
             slot.setSlotType("IntersectionObserver");
             slot.setAllowsNullValue(true);
         }
+        {
+            const slot = this.newSlot("inlineTiles", null); // Map: figure key -> the tile showing it in this reply
+            slot.setSlotType("Map");
+            slot.setAllowsNullValue(true);
+        }
     }
 
     /**
@@ -392,7 +397,9 @@
             this.setAttribute("data-complete", node.isComplete() ? "true" : "false");
         }
         super.syncFromNode(); // This now includes syncDotsFromNode
+        this.syncInlineFigures(); // before disclosure, so a figure is hidden until the voice reaches it
         this.syncDisclosure(); // after the value merged in this sync's content
+        this.followInlineFigures();
         if (node && node.isComplete && !node.valueIsComplete) {
             if (node.isComplete()) {
                 this.hideValueDots();
@@ -403,6 +410,135 @@
         this.rememberVisibleProgress();
         this.animateSupersededProgressTags();
         this.scheduleProgressCompactWatch();
+        return this;
+    }
+
+    // --- Inline figures (a picture placed inside the reply) ---
+
+    /**
+     * @description Draws the node's inline figures (SvInlineFigureSourceProtocol:
+     * [{ key, afterSentence, node }]) inside the value, each after the
+     * speakable element with that index (-1: before the first). Each is the
+     * figure node's own tile (its nodeTileClass: for a picture, its image
+     * well, with its working state, zoom, caption and failure state), shown in
+     * place here rather than in the list. Runs before syncDisclosure, so a
+     * figure after a sentence not yet spoken is hidden with what follows it,
+     * and shows when the voice moves past that sentence. Each tile's element
+     * is marked data-merge-skip, so the streamed text merging into the value
+     * (HTMLElement.mergeFrom) passes over it and it stays after its sentence.
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    syncInlineFigures () {
+        const node = this.node();
+        const root = this.valueView() ? this.valueView().element() : null;
+        if (!root || !node) {
+            return this;
+        }
+        const figures = node.conformsToProtocol(SvInlineFigureSourceProtocol) ? node.inlineFigures() : [];
+        this.retireInlineTilesNotIn(figures);
+        if (figures.length) {
+            const sentences = this.speakableElements();
+            figures.forEach((f) => this.placeInlineFigure(root, sentences, f));
+        }
+        return this;
+    }
+
+    /**
+     * @description Places one figure's tile (creating it if needed) after its
+     * sentence.
+     * @param {Element} root - the value element
+     * @param {Array} sentences - speakableElements()
+     * @param {Object} f - { key, afterSentence, node }
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    placeInlineFigure (root, sentences, f) {
+        const el = this.inlineTileFor(f).element();
+        const anchor = sentences[Math.max(0, f.afterSentence)] || null;
+        if (anchor && f.afterSentence >= 0) {
+            if (anchor.nextSibling !== el) {
+                anchor.after(el);
+            }
+        } else if (anchor) {
+            if (anchor.previousSibling !== el) {
+                anchor.before(el);
+            }
+        } else if (el.parentNode !== root) {
+            root.appendChild(el);
+        }
+        return this;
+    }
+
+    /**
+     * @description The tile showing a figure's node in this reply, made the
+     * first time: the node's own tile class, shown in place (so it shows
+     * though its node is not shown in the list), its parent view this tile.
+     * @param {Object} f - { key, node }
+     * @returns {SvTile}
+     * @category Inline Figures
+     */
+    inlineTileFor (f) {
+        if (!this.inlineTiles()) {
+            this.setInlineTiles(new Map());
+        }
+        let tile = this.inlineTiles().get(f.key);
+        if (!tile) {
+            tile = f.node.nodeTileClass().clone();
+            tile.setIsShownInPlace(true);
+            tile.setParentView(this);
+            tile.setNode(f.node);
+            const e = tile.element();
+            e.classList.add("SvInlineFigure");
+            e.setAttribute("data-inline-figure", f.key);
+            e.setAttribute("data-merge-skip", ""); // the view's, not the text's: mergeFrom leaves it in place
+            tile.syncFromNodeNow();
+            this.inlineTiles().set(f.key, tile);
+        }
+        return tile;
+    }
+
+    /**
+     * @description Retires the tiles of figures this reply no longer shows.
+     * @param {Array} figures - inlineFigures()
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    retireInlineTilesNotIn (figures) {
+        const tiles = this.inlineTiles();
+        if (!tiles || tiles.size === 0) {
+            return this;
+        }
+        const keys = new Set(figures.map((f) => f.key));
+        Array.from(tiles.keys()).filter((key) => !keys.has(key)).forEach((key) => {
+            const tile = tiles.get(key);
+            tiles.delete(key);
+            tile.element().remove();
+            tile.setParentView(null); // a view retires with no parent
+            tile.prepareToRetire();
+        });
+        return this;
+    }
+
+    /**
+     * @description The first time a figure is shown (not hidden by disclosure),
+     * the enclosing scroll view follows it like revealed text, or, when the
+     * reader is reading elsewhere, notes it as unseen ("Picture"). The scroll
+     * view remembers which figures it has shown, by key, so a rebuilt tile or
+     * a rewritten value (which draws the figure again) does not announce it
+     * again.
+     * @returns {SvChatMessageTile}
+     * @category Inline Figures
+     */
+    followInlineFigures () {
+        const root = this.valueView() ? this.valueView().element() : null;
+        const scrollView = this.enclosingScrollView();
+        if (!root || !scrollView) {
+            return this;
+        }
+        root.querySelectorAll("[data-inline-figure]:not([data-pd-hidden])").forEach((fig) => {
+            scrollView.notePlacedElementShown(fig, fig.getAttribute("data-inline-figure"), "Picture");
+        });
         return this;
     }
 

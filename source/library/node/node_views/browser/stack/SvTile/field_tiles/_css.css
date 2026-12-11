@@ -119,6 +119,15 @@ SvFieldValueView br {
     display: none !important;
 }
 
+/* A node shown in place inside a reply (SvChatMessageTile inline figures:
+   a picture's own tile, after the sentence the GM placed it at): the width
+   of the text. */
+[data-inline-figure] {
+    display: block;
+    width: 100%;
+    margin: 0.8em 0 1em 0;
+}
+
 /* --- Action rows (SvActionFieldTile, nodeActionStyle "row") ---
    The action's title and subtitle on the left, a compact outlined button
    with its own short label on the right; the button fills on hover. Every

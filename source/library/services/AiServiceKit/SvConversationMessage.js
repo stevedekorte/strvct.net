@@ -297,6 +297,7 @@
         this.setShouldStoreSubnodes(false);
         this.setCanDelete(false);
         this.addProtocol(SvReaderAttentionProtocol);
+        this.addProtocol(SvInlineFigureSourceProtocol);
     }
 
     /**
@@ -998,6 +999,18 @@
    */
     nodeUnseenLabel () {
         return null;
+    }
+
+    /**
+   * @description Pictures placed inside this message (SvInlineFigureSourceProtocol;
+   * drawn by SvChatMessageTile.syncInlineFigures): its conversation's
+   * inlineFiguresForMessage(), none without one.
+   * @returns {Array} [{ key, afterSentence, node }]
+   * @category Inline Figures
+   */
+    inlineFigures () {
+        const conv = this.conversation ? this.conversation() : null;
+        return conv ? conv.inlineFiguresForMessage(this) : [];
     }
 
     /**

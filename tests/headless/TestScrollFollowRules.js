@@ -351,6 +351,24 @@ function geo (scrollTop, extra = {}) {
         check(withController(null) === false, "no narration controller: does not");
     }
 
+    console.log("\na picture placed inside a reply, shown");
+    {
+        const v = view();
+        const keys = new Set();
+        v.shownPlacedKeys = () => keys;
+        let landing = false;
+        v.isLanding = () => landing;
+        let reveals = 0;
+        v.revealPlacedElement = () => { reveals++; return v; };
+        v.notePlacedElementShown({}, "pic-1", "Picture");
+        check(reveals === 1, "the first time: revealed (followed, or its line)");
+        v.notePlacedElementShown({}, "pic-1", "Picture");
+        check(reveals === 1, "drawn again (a rebuilt tile, a rewritten value): not announced again");
+        landing = true;
+        v.notePlacedElementShown({}, "pic-2", "Picture");
+        check(reveals === 1 && keys.has("pic-2"), "shown while the view is landing: loading, not news");
+    }
+
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
