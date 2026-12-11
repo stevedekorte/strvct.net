@@ -119,18 +119,13 @@ SvFieldValueView br {
     display: none !important;
 }
 
-/* A picture placed inside a reply (SvChatMessageTile inline figures): its full
-   16:9 box at once, the width of the text. */
-figure.SvInlineFigure {
-    display: block;
-    margin: 0.8em 0 1em 0;
-}
-figure.SvInlineFigure img {
+/* A node shown in place inside a reply (SvChatMessageTile inline figures:
+   a picture's own tile, after the sentence the GM placed it at): the width
+   of the text. */
+[data-inline-figure] {
     display: block;
     width: 100%;
-    aspect-ratio: 16 / 9;
-    object-fit: cover;
-    border-radius: 6px;
+    margin: 0.8em 0 1em 0;
 }
 
 /* --- Action rows (SvActionFieldTile, nodeActionStyle "row") ---

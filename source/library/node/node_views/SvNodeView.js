@@ -19,6 +19,18 @@
      */
     initPrototypeSlots () {
         /**
+         * @member {Boolean} isShownInPlace
+         * @description Whether this view shows its node in place inside
+         * another view (a picture inside the reply that placed it), so the
+         * node is shown here even when its parent does not show it as a
+         * subnode.
+         * @category Visibility
+         */
+        {
+            const slot = this.newSlot("isShownInPlace", false);
+            slot.setSlotType("Boolean");
+        }
+        /**
          * @member {SvNode} node
          * @description The node associated with this view.
          */
@@ -606,13 +618,18 @@
 
     /**
      * @description Whether this view's node is shown: as its parent says
-     * (SvNode.subnodeIsVisible), or its own isVisible() at a root.
+     * (SvNode.subnodeIsVisible), or its own isVisible() at a root; always,
+     * for a view showing its node in place inside another view
+     * (isShownInPlace).
      * @returns {Boolean}
      */
     nodeIsVisible () {
         const node = this.node();
         if (!node) {
             return false;
+        }
+        if (this.isShownInPlace()) {
+            return true; // shown inside another view (a picture in a reply), not as one of its parent's subnodes
         }
         const parent = node.parentNode();
         return parent ? parent.subnodeIsVisible(node) : node.isVisible();

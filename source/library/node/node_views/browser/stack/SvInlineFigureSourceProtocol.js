@@ -5,10 +5,10 @@
  * @class SvInlineFigureSourceProtocol
  * @extends Protocol
  * @interface
- * @classdesc Node-side contract for a text node that has pictures placed
+ * @classdesc Node-side contract for a text node that has other nodes placed
  * inside its text (a GM's reply with a scene picture after one of its
- * sentences). SvChatMessageTile draws each one after its sentence, where it
- * is revealed with the text that follows it.
+ * sentences). SvChatMessageTile shows each placed node's own tile after its
+ * sentence, where it is revealed with the text that follows it.
  *
  * Data only: the node lists what is placed where; the tile decides how it
  * looks. SvConversationMessage adopts it, asking its conversation
@@ -17,9 +17,10 @@
 (class SvInlineFigureSourceProtocol extends Protocol {
 
     /**
-     * @description The pictures placed inside this node's text, each after the
-     * sentence with index afterSentence (-1: before the first).
-     * @returns {Array} [{ key, afterSentence, alt, asyncSrc }]
+     * @description The nodes placed inside this node's text, each after the
+     * sentence with index afterSentence (-1: before the first), shown there by
+     * its own tile.
+     * @returns {Array} [{ key, afterSentence, node }]
      * @category Inline Figures
      */
     inlineFigures () {

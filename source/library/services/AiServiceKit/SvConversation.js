@@ -584,7 +584,7 @@
    * SvInlineFigureSourceProtocol answer); none here, for subclasses that
    * place pictures to override.
    * @param {SvConversationMessage} aMessage
-   * @returns {Array} [{ key, afterSentence, alt, asyncSrc }]
+   * @returns {Array} [{ key, afterSentence, node }]
    * @category Inline Figures
    */
     inlineFiguresForMessage (/*aMessage*/) {

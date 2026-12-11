@@ -1005,7 +1005,7 @@
    * @description Pictures placed inside this message (SvInlineFigureSourceProtocol;
    * drawn by SvChatMessageTile.syncInlineFigures): its conversation's
    * inlineFiguresForMessage(), none without one.
-   * @returns {Array} [{ key, afterSentence, alt, asyncSrc }]
+   * @returns {Array} [{ key, afterSentence, node }]
    * @category Inline Figures
    */
     inlineFigures () {
