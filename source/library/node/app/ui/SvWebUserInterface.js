@@ -120,6 +120,16 @@
         }
     }
 
+    /**
+     * @description The view of the document's body, which the UI's top-level
+     * views (the browser, the notice bar) are added to.
+     * @returns {SvDomView}
+     * @category Views
+     */
+    documentBodyView () {
+        return SvWebBrowserWindow.shared().documentBody();
+    }
+
     // --- notices ---
 
     /**

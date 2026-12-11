@@ -97,4 +97,4 @@ In practice the recommended workflow is to give an LLM-backed coding agent (Clau
 
 ## How do I get started?
 
-See the [Example App](Example%20App/) for a complete working application in four classes, or the [Getting Started](docs/Getting%20Started/) guide for setup and project structure.
+See the [Example App](Example%20App/) for a complete working application in five small classes, or the [Getting Started](docs/Getting%20Started/) guide for setup and project structure.
