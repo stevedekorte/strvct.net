@@ -996,7 +996,10 @@
      * @category Calculation
      */
     anchorTileTop () {
-        const tile = this.isAnchored() ? this.tileForNode(this.anchorNode()) : null;
+        const tile = this.isAnchored() ? this.tileStandingFor(this.anchorNode()) : null;
+        if (tile && tile.node() !== this.anchorNode()) {
+            this.setAnchorNode(tile.node()); // the anchored message was replaced by its copy (a client's echo, then the host's)
+        }
         return tile ? tile.element().offsetTop : null;
     }
 
@@ -1288,7 +1291,11 @@
      * @category State
      */
     viewportRefTile () {
-        return this.tileForNode(this.viewportRefNode());
+        const tile = this.tileStandingFor(this.viewportRefNode());
+        if (tile && tile.node() !== this.viewportRefNode()) {
+            this.setViewportRefNode(tile.node()); // the reference was replaced by its copy
+        }
+        return tile;
     }
 
     /**

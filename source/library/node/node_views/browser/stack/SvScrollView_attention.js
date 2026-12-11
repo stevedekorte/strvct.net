@@ -47,6 +47,38 @@
     }
 
     /**
+     * @description Whether two nodes show the same item: the same node, or a
+     * replacement (SvReaderAttentionProtocol.nodeIsSameItemAs).
+     * @param {SvNode|null} a
+     * @param {SvNode|null} b
+     * @returns {Boolean}
+     * @category Attention
+     */
+    isSameItem (a, b) {
+        if (!a || !b) {
+            return false;
+        }
+        return a === b || (this.seeksAttention(a) && a.nodeIsSameItemAs(b));
+    }
+
+    /**
+     * @description The connected tile showing aNode, or its replacement (a
+     * client's local echo replaced by the host's copy): the view's pin and
+     * reading position follow it to the replacement.
+     * @param {SvNode|null} aNode
+     * @returns {SvDomView|null}
+     * @category Attention
+     */
+    tileStandingFor (aNode) {
+        const tile = this.tileForNode(aNode);
+        if (tile || !aNode || !this.contentView()) {
+            return tile;
+        }
+        const standIn = this.contentView().subviews().find((t) => t.element().isConnected && t.node && this.isSameItem(t.node(), aNode));
+        return standIn || null;
+    }
+
+    /**
      * @description Whether the view asks a node about its arrival
      * (SvReaderAttentionProtocol).
      * @param {SvNode} node
@@ -79,7 +111,7 @@
                 if (landing) {
                     this.setLandedAt(performance.now()); // still loading: landing lasts until tiles stop appearing
                 }
-                if (!landing || node === this.pendingAnchorNode()) {
+                if (!landing || this.isSameItem(node, this.pendingAnchorNode())) {
                     arrivals.push({ tile, node, top: tile.element().offsetTop, height: tile.element().offsetHeight });
                 }
             }
@@ -102,7 +134,7 @@
      */
     actOnArrivals (arrivals, geometry) {
         const pending = this.pendingAnchorNode();
-        const sent = pending ? arrivals.find((a) => a.node === pending) : null;
+        const sent = pending ? arrivals.find((a) => this.isSameItem(a.node, pending)) : null;
         if (sent) {
             // the reader's own message, shown at last: it is their send
             this.anchorOnSubview(sent.tile);

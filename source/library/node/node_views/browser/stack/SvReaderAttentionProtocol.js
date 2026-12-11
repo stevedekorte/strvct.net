@@ -28,6 +28,18 @@
     }
 
     /**
+     * @description Whether this node shows the same item as another node: a
+     * copy that replaced it (a multiplayer client's own message, echoed
+     * locally, then replaced by the host's copy with the same id). The view
+     * carries its pin and reading position over to the replacement.
+     * @param {Object} aNode
+     * @returns {Boolean}
+     * @category Attention
+     */
+    nodeIsSameItemAs (aNode) {
+    }
+
+    /**
      * @description A short line ("Roll requested") shown in the continue strip
      * while the tile is off screen, or null for none.
      * @returns {String|null}

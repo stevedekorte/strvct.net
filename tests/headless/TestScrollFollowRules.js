@@ -72,7 +72,9 @@ function view (state = {}) {
 /** A node that conforms to SvReaderAttentionProtocol, with the given answers. */
 function attentive (answers = {}) {
     const P = SvGlobals.get("SvReaderAttentionProtocol");
-    return Object.assign({ conformsToProtocol: (p) => p === P, nodeAsksForReaderAction: () => false, nodeUnseenLabel: () => null }, answers);
+    const node = Object.assign({ conformsToProtocol: (p) => p === P, nodeAsksForReaderAction: () => false, nodeUnseenLabel: () => null, itemId: null }, answers);
+    node.nodeIsSameItemAs = (other) => other === node || (!!other && node.itemId !== null && other.itemId === node.itemId);
+    return node;
 }
 
 /** A geometry snapshot (content 3000px tall, a 607px viewport, as the desktop narration view). */
@@ -279,6 +281,30 @@ function geo (scrollTop, extra = {}) {
         check(css["scrollbar-color"] === v.scrollbarShownColor() && timers.hideScrollbar && timers.hideScrollbar.ms === v.scrollbarLingerMs(), "the reader scrolls: it shows, and a fade is scheduled");
         timers.hideScrollbar.fn();
         check(css["scrollbar-color"] === "transparent transparent", "after the reader stops: transparent again");
+    }
+
+    console.log("\nyour own send, replaced by the host's copy");
+    {
+        const v = view();
+        const echo = attentive({ itemId: "msg-1" });
+        const hostCopy = attentive({ itemId: "msg-1" });
+        const other = attentive({ itemId: "msg-2" });
+        const tile = (n) => ({ node: () => n, element: () => ({ isConnected: true, offsetTop: 900, offsetHeight: 60 }) });
+        const tiles = [tile(other), tile(hostCopy)];
+        v.contentView = () => ({ subviews: () => tiles, subviewForNode: (n) => tiles.find((t) => t.node() === n) });
+        v.tileForNode = (n) => tiles.find((t) => t.node() === n) || null;
+        check(v.tileStandingFor(echo) === tiles[1], "the echo's tile is gone: the host's copy (same message id) stands for it");
+        check(v.tileStandingFor(attentive({ itemId: "msg-3" })) === null, "a message with another id stands for nothing");
+        let anchored = null;
+        v.pendingAnchorNode = () => echo;
+        v.anchorOnSubview = (t) => { anchored = t; return v; };
+        v.actOnArrivals([{ tile: tiles[0], node: other, top: 800, height: 60 }, { tile: tiles[1], node: hostCopy, top: 900, height: 60 }], geo(0));
+        check(anchored === tiles[1], "a send held behind narration pins when its replacement appears (it never did: the echo never appears)");
+        anchored = null;
+        v.pendingAnchorNode = () => null;
+        v.actOnArrival = () => v;
+        v.actOnArrivals([{ tile: tiles[0], node: other, top: 800, height: 60 }], geo(0));
+        check(anchored === null, "another player's message is never pinned");
     }
 
     console.log("\n" + pass + " passed, " + fail + " failed");

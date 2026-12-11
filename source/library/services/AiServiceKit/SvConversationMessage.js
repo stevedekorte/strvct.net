@@ -969,6 +969,18 @@
     }
 
     /**
+   * @description Whether this message is the same as another (SvReaderAttentionProtocol):
+   * the same message id, so the host's copy that replaced a client's local
+   * echo keeps the echo's pin and reading position.
+   * @param {Object} aNode
+   * @returns {Boolean}
+   * @category Attention
+   */
+    nodeIsSameItemAs (aNode) {
+        return aNode === this || (!!aNode && aNode.isKindOf(SvConversationMessage) && aNode.messageId() === this.messageId());
+    }
+
+    /**
    * @description The line shown while this message is off screen
    * (SvReaderAttentionProtocol); a plain message has none.
    * @returns {String|null}
