@@ -72,7 +72,7 @@ function view (state = {}) {
 /** A node that conforms to SvReaderAttentionProtocol, with the given answers. */
 function attentive (answers = {}) {
     const P = SvGlobals.get("SvReaderAttentionProtocol");
-    const node = Object.assign({ conformsToProtocol: (p) => p === P, nodeAsksForReaderAction: () => false, nodeUnseenLabel: () => null, itemId: null }, answers);
+    const node = Object.assign({ conformsToProtocol: (p) => p === P, nodeAsksForReaderAction: () => false, nodeIsFollowedWhenShown: () => false, nodeUnseenLabel: () => null, itemId: null }, answers);
     node.nodeIsSameItemAs = (other) => other === node || (!!other && node.itemId !== null && other.itemId === node.itemId);
     return node;
 }
@@ -305,6 +305,29 @@ function geo (scrollTop, extra = {}) {
         v.actOnArrival = () => v;
         v.actOnArrivals([{ tile: tiles[0], node: other, top: 800, height: 60 }], geo(0));
         check(anchored === null, "another player's message is never pinned");
+    }
+
+    console.log("\nanother player's message appearing");
+    {
+        const arrival = (node) => ({ tile: null, node, top: 2480, height: 80 }); // partly below the screen (1900..2507)
+        const run = (state, narrated, node, top) => {
+            const v = view(state);
+            v.followMarginPx = () => 24;
+            v.followsNarration = () => narrated;
+            let glided = false;
+            v.glideTo = () => { glided = true; return v; };
+            v.actOnArrival(Object.assign(arrival(node), top ? { top } : {}), geo(1900, { naturalHeight: 2588 }));
+            return { glided, unseen: v.unseenNodes().length };
+        };
+        const ana = attentive({ nodeIsFollowedWhenShown: () => true, nodeUnseenLabel: () => "New message from Ana" });
+        const following = run({}, true, ana);
+        check(following.glided && following.unseen === 0, "narration on, following: followed like GM text (one glide), no line");
+        const reading = run({ isFollowing: false }, true, ana);
+        check(!reading.glided && reading.unseen === 1, "reading elsewhere: no move, the line");
+        const quiet = run({}, false, ana);
+        check(!quiet.glided && quiet.unseen === 1, "narration off: no move, the line");
+        const own = run({}, true, attentive({ nodeIsFollowedWhenShown: () => false }));
+        check(!own.glided && own.unseen === 0, "a message that is not another player's: neither");
     }
 
     console.log("\nnarration decides the motion");
