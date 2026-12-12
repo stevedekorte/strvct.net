@@ -111,14 +111,14 @@ Groups often meet on a weekday of the month rather than a date: "the first Satur
 
 - **The value** is an ordinal and a weekday: 1 to 4 for the first to fourth, -1 for the last, and a weekday (Monday to Sunday). This is iCalendar's `BYDAY` with an ordinal (`1SA`, `-1FR`), again so a schedule exports unchanged.
 - **The picker** is two options fields, not the day grid: which (first, second, third, fourth, last) and which weekday (in the locale's week order and with its names), as plain lists.
-- **Its summary** reads "First Saturday", "Last Friday", translated.
+- **Its summary** reads "1st Saturday", "Last Friday", translated.
 - **A monthly schedule chooses one form or the other.** Which form, and the switch between them, belong to the app's schedule; strvct supplies the two fields (`SvDayOfMonthField`, `SvWeekdayOfMonthField`) and their values.
 
 As built (2026-12-10):
 
 - **The value is one String**, `"1SA"` or `"-1FR"`, in a slot of type `"String"` that opts in with `slot.setFieldInspectorClassName("SvWeekdayOfMonthField")`. A schedule stores one thing, and it exports as written.
 - **The field is a node with two options grids that target the field itself.** It answers `ordinal()`/`setOrdinal()` and `weekday()`/`setWeekday()` by reading and rewriting the slot's string, so it holds no state of its own, and the grids are plain `SvOptionsNode`s with the shared grid layout. Picking one part while the value is unset takes the other part's first item ("1SA" from Saturday alone).
-- **Two plain lists in full words** (changed 2026-12-11, Steve): "First" … "Last" and "Monday" … "Sunday", as ordinary options lists. They were first two grids with short labels ("2nd", "Sat"), but five or seven choices gain nothing from a grid, and the full names clipped in its cells. Grids stay for the day of the month, where 31 numbers read as a calendar.
+- **Two plain lists** (changed 2026-12-11, Steve): "1st" … "4th", "Last" and "Monday" … "Sunday", as ordinary options lists. They were first two grids with short labels ("2nd", "Sat"), but five or seven choices gain nothing from a grid, and full weekday names clipped in its cells. The ordinals were briefly full words ("First"); numerals read faster. Grids stay for the day of the month, where 31 numbers read as a calendar.
 - **Week start is configuration for now**: `firstWeekday` ("MO", iCalendar's default, or "SU"), set by the app. Deriving it from the locale waits for step 5, which needs it for the month grid anyway; `SvI18n` holds a language, not a region, so it cannot answer that yet.
 - **The field posts no update when it syncs.** It is a subnode of its target, so an update would bubble to the target and come back as another sync. The first browser run caught that loop; the headless test cannot.
 

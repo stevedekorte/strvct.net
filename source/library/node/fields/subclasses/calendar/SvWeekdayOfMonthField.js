@@ -17,12 +17,12 @@
  * SA or SU. The value is the only state: the field reads and writes its
  * two parts through the slot.
  *
- * The picker is two plain options lists, in full words: which (First …
- * Fourth, Last) and the weekday (starting on firstWeekday). Short lists
+ * The picker is two plain options lists: which (1st … 4th, Last) and the
+ * weekday (starting on firstWeekday). Short lists
  * read better as lists than as grids, whose cells clipped the names. Both target this field, which answers
  * ordinal()/setOrdinal() and weekday()/setWeekday() from the slot's value.
  * Picking one part while the value is unset takes the other part's first
- * item. The summary reads "First Saturday", translated at the model→view
+ * item. The summary reads "1st Saturday", translated at the model→view
  * boundary like any label.
  *
  * A slot opts in by naming the field (its type stays "String"):
@@ -39,12 +39,12 @@
 
     /**
      * @description The ordinals: 1 to 4, and -1 for the last, labeled
-     * "First" to "Fourth" and "Last".
+     * "1st" to "4th" and "Last".
      * @returns {Array<Object>}
      * @category Values
      */
     static ordinalItems () {
-        const labels = ["First", "Second", "Third", "Fourth", "Last"];
+        const labels = ["1st", "2nd", "3rd", "4th", "Last"];
         const values = [1, 2, 3, 4, -1];
         return values.map((value, i) => ({ label: labels[i], subtitle: null, value: value }));
     }
@@ -108,7 +108,7 @@
     }
 
     /**
-     * @description The summary for a value ("First Saturday", "Last
+     * @description The summary for a value ("1st Saturday", "Last
      * Friday"), or null for a value that is not a weekday of the month.
      * English, like every label.
      * @param {*} v
@@ -360,7 +360,7 @@
     }
 
     /**
-     * @description The picked weekday of the month ("First Saturday").
+     * @description The picked weekday of the month ("1st Saturday").
      * @returns {String}
      * @category Summary
      */
