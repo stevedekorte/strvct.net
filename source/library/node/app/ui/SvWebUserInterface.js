@@ -182,7 +182,17 @@
      * @category Views
      */
     documentBodyView () {
-        return SvWebBrowserWindow.shared().documentBody();
+        return this.mainWindow().documentBody();
+    }
+
+    /**
+     * @description The browser window the UI runs in. SvPanelView asks for
+     * it to open a panel, so a web UI without it could not show alerts.
+     * @returns {SvWebBrowserWindow}
+     * @category Views
+     */
+    mainWindow () {
+        return SvWebBrowserWindow.shared();
     }
 
     // --- notices ---

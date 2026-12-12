@@ -651,6 +651,31 @@
         if (SvGlobals.has("SvLongTaskMonitor")) {
             SvLongTaskMonitor.shared().startIfSupported();
         }
+        this.warnIfStorageIsMemoryOnly();
+    }
+
+    /**
+     * @description Warns the user, in a panel and then in the notice bar,
+     * when nothing will be saved:
+     * the browser offers no storage (Safari in Lockdown Mode has no
+     * IndexedDB), so the stores fell back to memory (SvStorageFolder). The
+     * app works, but every change is lost when the page closes, which went
+     * unnoticed with only a console line. Not when memory was asked for
+     * (memoryOnly=1, for trying things out).
+     * @category Storage
+     */
+    warnIfStorageIsMemoryOnly () {
+        if (SvStorageFolder.usesMemory() && !SvStorageFolder.isMemoryOnlyRequested()) {
+            // stays in the notice bar after the panel is closed (it can be dismissed)
+            this.notices().show(SvNotice.idMessage("storageUnavailable", "Changes aren’t being saved: this browser isn’t letting this site store data."));
+            this.postNoteNamed("onRequestUserAlert", {
+                name: "storageUnavailable",
+                title: "Changes won't be saved",
+                message: "This browser isn't letting this site store data (Safari's Lockdown Mode does this, for example). You can keep working, but anything you change will be lost when you close this page.",
+                level: "warning"
+            });
+        }
+        return this;
     }
 
     // --- user interface readiness ---
