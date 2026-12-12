@@ -6,12 +6,12 @@
  * Headless test: the weekday-of-month picker (Plans/Calendar Views, step 4).
  *
  * - a slot names SvWeekdayOfMonthField and Slot.newInspectorField makes one;
- * - its two lists: which (First … Last) and the weekday
+ * - its two lists: which (1st … Last) and the weekday
  *   (Monday first unless firstWeekday says otherwise);
  * - a pick in either list writes the slot's iCalendar BYDAY value ("1SA"),
  *   keeping the other part; a change of the slot moves both picks, with no
  *   rebuild;
- * - the summary ("First Saturday", "Last Friday") and which values are valid.
+ * - the summary ("1st Saturday", "Last Friday") and which values are valid.
  *
  * Usage (from the strvct root):
  *   node source/boot/index-builder/ImportsIndexer.js   # re-index edited sources
@@ -80,13 +80,13 @@ async function main () {
     const field = fieldFor(event);
     check(field.svType() === "SvWeekdayOfMonthField", "newInspectorField makes an SvWeekdayOfMonthField");
     check(field.nodeCanNavInto() === true, "it opens to its lists");
-    check(field.subtitle() === "First Saturday", "its summary is the slot's value: First Saturday");
+    check(field.subtitle() === "1st Saturday", "its summary is the slot's value: 1st Saturday");
 
     console.log("\nIts two lists");
     const [which, weekday] = field.subnodes();
     check(field.subnodes().length === 2 && which === field.ordinalOptions() && weekday === field.weekdayOptions(), "two lists: which, and the weekday");
     check(which.nodeChildrenLayout() === "column" && weekday.nodeChildrenLayout() === "column", "both are plain lists, not grids");
-    check(which.subnodes().map(sn => sn.title()).join() === "First,Second,Third,Fourth,Last", "which: First, Second, Third, Fourth, Last");
+    check(which.subnodes().map(sn => sn.title()).join() === "1st,2nd,3rd,4th,Last", "which: 1st, 2nd, 3rd, 4th, Last");
     check(which.subnodes().map(sn => sn.value()).join() === "1,2,3,4,-1", "valued 1 to 4 and -1");
     check(weekday.subnodes().length === 7, "the weekday: seven options");
     check(weekday.subnodes()[0].title() === "Monday" && weekday.subnodes()[6].value() === "SU", "full names, Monday first by default, Sunday (SU) last");
@@ -106,7 +106,7 @@ async function main () {
     console.log("\nA change of the slot moves both picks in place");
     event.setWeekdayOfMonth("3TU");
     field.syncFromTarget();
-    check(picked(which) === "3" && picked(weekday) === "TU", "3TU picks Third and Tuesday");
+    check(picked(which) === "3" && picked(weekday) === "TU", "3TU picks 3rd and Tuesday");
     check(which.subnodes().every((c, i) => c === whichCells[i]) && weekday.subnodes().every((c, i) => c === weekdayCells[i]), "the cells are the same objects");
 
     console.log("\nAn unset value");
@@ -126,8 +126,8 @@ async function main () {
     check(picked(weekday) === "MO", "the pick survives the reorder");
 
     console.log("\nThe summary and valid values");
-    const summaries = { "1SA": "First Saturday", "2MO": "Second Monday", "4SU": "Fourth Sunday", "-1FR": "Last Friday" };
-    check(Object.entries(summaries).every(([v, s]) => SvWeekdayOfMonthField.summaryForValue(v) === s), "1SA, 2MO, 4SU, -1FR read as First Saturday, Second Monday, Fourth Sunday, Last Friday");
+    const summaries = { "1SA": "1st Saturday", "2MO": "2nd Monday", "4SU": "4th Sunday", "-1FR": "Last Friday" };
+    check(Object.entries(summaries).every(([v, s]) => SvWeekdayOfMonthField.summaryForValue(v) === s), "1SA, 2MO, 4SU, -1FR read as 1st Saturday, 2nd Monday, 4th Sunday, Last Friday");
     check(["1MO", "4SU", "-1TH"].every(v => SvWeekdayOfMonthField.isWeekdayOfMonthValue(v)), "1MO, 4SU, -1TH are weekdays of the month");
     check(["5MO", "0SA", "-2FR", "1XX", "SA", "1sa", 1, null].every(v => !SvWeekdayOfMonthField.isWeekdayOfMonthValue(v)), "5MO, 0SA, -2FR, 1XX, SA, 1sa, 1 and null are not");
     check(field.validateValue("5MO") !== null && field.validateValue("2MO") === null && field.validateValue(null) === null, "the field rejects 5MO and accepts 2MO and null");

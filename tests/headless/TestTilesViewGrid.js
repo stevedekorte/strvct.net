@@ -210,6 +210,15 @@ async function main () {
     const wraps = (role) => p.gridWrapsRows.call({ containerAriaRole: () => role });
     check(wraps("listbox") === true && wraps("list") === false, "only a listbox wraps; other grids keep row ends for their columns");
 
+    console.log("\nTheming hooks");
+    const optionValueAttr = (value) => {
+        const attrs = new Map();
+        SvGlobals.get("SvOptionNodeTile").prototype.syncOptionValueAttribute.call({ node: () => ({ value: () => value }), setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) });
+        return attrs.has("data-option-value") ? attrs.get("data-option-value") : null;
+    };
+    check(optionValueAttr(-1) === "-1" && optionValueAttr(15) === "15" && optionValueAttr("SA") === "SA", "an option carries its value as data-option-value (\"Last day\" is -1)");
+    check(optionValueAttr({ a: 1 }) === null && optionValueAttr("x".repeat(65)) === null && optionValueAttr(null) === null, "but not an object, a long string or null");
+
     console.log("\nThe container's role");
     const role = (node) => SvGlobals.get("SvTilesView").prototype.containerAriaRole.call({ node: () => node });
     check(role({ nodeChildrenAriaRole: () => "listbox" }) === "listbox", "a node may name its children's container role");
@@ -235,6 +244,7 @@ async function main () {
         return s.slice(0, s.indexOf("\n    }\n"));
     };
     const tilesSync = body(read("SvTilesView.js"), "    syncFromNode () {");
+    check(/setAttribute\("data-node-type", node\.svType\(\)\)/.test(tilesSync), "a list carries its node's type as data-node-type");
     check(/syncGridLayout\(\)/.test(tilesSync), "syncFromNode applies the grid");
     check(/super\.syncFromNode\(\);\s*this\.syncGridCells\(\)/.test(tilesSync), "and places spanning cells after the tiles are synced");
     const orientation = read("SvTilesView_orientation.js");

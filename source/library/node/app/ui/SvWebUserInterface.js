@@ -148,6 +148,15 @@
     }
 
     /**
+     * @description The text selection changed: keep it inside the tile it
+     * began in (SvSelectionBoundary), so it never spans tiles or columns.
+     * @category Selection
+     */
+    onDocumentSelectionChange (/*event*/) {
+        SvSelectionBoundary.contain(document.getSelection());
+    }
+
+    /**
      * @description visibilitychange → suspend when the tab is hidden; when it
      * becomes visible again, announce onAppDidBecomeActive (environment-
      * agnostic name — models may observe it, e.g. to clear attention state,
@@ -173,7 +182,17 @@
      * @category Views
      */
     documentBodyView () {
-        return SvWebBrowserWindow.shared().documentBody();
+        return this.mainWindow().documentBody();
+    }
+
+    /**
+     * @description The browser window the UI runs in. SvPanelView asks for
+     * it to open a panel, so a web UI without it could not show alerts.
+     * @returns {SvWebBrowserWindow}
+     * @category Views
+     */
+    mainWindow () {
+        return SvWebBrowserWindow.shared();
     }
 
     // --- notices ---

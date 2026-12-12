@@ -151,7 +151,27 @@
 
         // Accessibility: individual option with picked/selected state
         this.setAriaSelected(this.ariaIsSelected());
+        this.syncOptionValueAttribute();
 
+        return this;
+    }
+
+    /**
+     * @description Theming: the option's value as data-option-value, so a
+     * theme can style one option ("Last day" is
+     * [data-option-value="-1"]). Only for a number or a short string;
+     * other values carry none.
+     * @returns {SvOptionNodeTile}
+     * @category Theming
+     */
+    syncOptionValueAttribute () {
+        const v = this.node() ? this.node().value() : null;
+        const isSimple = Type.isNumber(v) || (Type.isString(v) && v.length <= 64);
+        if (isSimple) {
+            this.setAttribute("data-option-value", String(v));
+        } else {
+            this.removeAttribute("data-option-value");
+        }
         return this;
     }
 

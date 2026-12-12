@@ -148,6 +148,7 @@
     init () {
         super.init();
         this.setElementClassName("SvBreadCrumbsView");
+        this.setAttribute(SvSelectionBoundary.attributeName(), ""); // a text selection stays inside it (tiles inside are boundaries too)
         this.setDisplay("flex");
         this.setFlexDirection("row");
         this.setAlignItems("center");
