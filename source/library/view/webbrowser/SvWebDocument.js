@@ -164,7 +164,7 @@
      */
     toggleFullscreenElement (element) {
         const refused = (e) => {
-            const reason = (e && e.message) ? e.message : String(e);
+            const reason = (e instanceof Error) ? e.message : String(e);
             console.warn("[SvWebDocument] full screen refused:", reason);
             return reason;
         };

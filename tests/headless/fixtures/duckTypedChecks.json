@@ -67,7 +67,6 @@
     "source/library/node/node_views/browser/stack/SvNavView.js companionView": 1,
     "source/library/node/node_views/browser/stack/SvNavView.js footerNode": 1,
     "source/library/node/node_views/browser/stack/SvNavView.js headerNode": 1,
-    "source/library/node/node_views/browser/stack/SvNavView.js isExpanded": 1,
     "source/library/node/node_views/browser/stack/SvNavView.js mode": 1,
     "source/library/node/node_views/browser/stack/SvNavView.js nodeContentMaxWidth": 1,
     "source/library/node/node_views/browser/stack/SvNavView.js nodeExpectsThumbnail": 1,

@@ -294,6 +294,9 @@
             return this;
         }
         const pool = SvObjectPool.poolOfObject(this);
+        if (pool && !pool.acceptsRowDeletions()) {
+            return this; // closing or closed since: the close deletes the row (asyncDeleteLeavingWindowedRows)
+        }
         if (pool && pool.hasRecordForPid(this.puuid())) {
             pool.asyncDeleteRecordRow(this.puuid()) // its subtree is swept by the next collect
                 .then(() => pool.leavingWindowedPids().delete(this.puuid()));
