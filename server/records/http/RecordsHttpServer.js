@@ -20,11 +20,17 @@
  *
  * It is a POST like every route, so a client reads it with fetch (EventSource
  * can only GET and cannot send a token) and reconnects itself.
+ *
+ * With blobs (core/BlobService.js), two more paths take raw bytes:
+ * `GET <basePath>/blobs/<hash>` serves a blob to anyone holding its hash,
+ * and `PUT <basePath>/blobs/<hash>?expires=…&signature=…` takes the bytes
+ * for an upload URL that blob-upload-url signed.
  */
 
 const http = require("node:http");
 
 const WATCH_ROUTE = "records-watch";
+const CLOSE_GRACE_MS = 2000;
 
 const STATUS_FOR_CODE = {
     "invalid-argument": 400,
@@ -44,6 +50,7 @@ class RecordsHttpServer {
     constructor (options) {
         this._heartbeatMs = options.heartbeatMs || 25000;
         this._watchStreams = new Set();
+        this._isClosing = false;
         this._service = options.service;
         this._identity = options.identity;
         this._basePath = options.basePath || "/records";
@@ -69,7 +76,9 @@ class RecordsHttpServer {
 
     /** The largest request body taken: a commit at the limit, with room for its JSON. */
     maxBodyBytes () {
-        return this.service().limits().maxBytesPerCommit * 2 + 1024 * 1024;
+        const limits = this.service().limits();
+        const base64Blob = Math.ceil((limits.maxBlobBytes || 0) * 4 / 3); // upload-blob sends a blob as base64
+        return Math.max(limits.maxBytesPerCommit * 2, base64Blob) + 1024 * 1024;
     }
 
     /** Starts listening; answers the port (useful with port 0). */
@@ -83,13 +92,18 @@ class RecordsHttpServer {
     /**
      * Stops listening. Open watch streams are cut (their sockets destroyed,
      * not ended: an ended stream's socket would linger as a keep-alive
-     * connection and hold the close open), so it does not wait on them.
+     * connection and hold the close open), and so is a watch still opening
+     * (openWatchStream checks). Requests in flight get CLOSE_GRACE_MS to
+     * finish; then every connection left is cut.
      */
     close () {
+        this._isClosing = true;
         const closed = new Promise(resolve => this.server().close(() => resolve()));
         this._watchStreams.forEach(response => response.destroy());
         this.server().closeIdleConnections();
-        return closed;
+        const cutoff = setTimeout(() => this.server().closeAllConnections(), CLOSE_GRACE_MS);
+        cutoff.unref();
+        return closed.finally(() => clearTimeout(cutoff));
     }
 
     watchStreamCount () {
@@ -105,6 +119,11 @@ class RecordsHttpServer {
             return;
         }
         try {
+            const blobHash = this.blobHashOf(request);
+            if (blobHash !== null) {
+                await this.handleBlob(request, response, blobHash);
+                return;
+            }
             const name = this.routeNameOf(request);
             const uid = await this.identity().callerOf(request);
             const body = await this.readJsonBody(request);
@@ -118,6 +137,37 @@ class RecordsHttpServer {
         }
     }
 
+    // --- blobs ---
+
+    /** The hash a blob path names, or null for any other path. */
+    blobHashOf (request) {
+        const path = new URL(request.url, "http://localhost").pathname;
+        const prefix = this.basePath() + "/blobs/";
+        return path.startsWith(prefix) ? decodeURIComponent(path.slice(prefix.length)) : null;
+    }
+
+    async handleBlob (request, response, hash) {
+        const blobs = this.service().blobs();
+        if (!blobs) this.refuse("not-found", "this server does not store blobs");
+        if (request.method === "GET" || request.method === "HEAD") {
+            await this.sendBlob(request, response, await blobs.readable(hash));
+        } else if (request.method === "PUT") {
+            this.send(response, 200, await blobs.putSigned(hash, new URL(request.url, "http://localhost").searchParams, request));
+        } else {
+            this.refuse("not-found", "GET or PUT a blob");
+        }
+    }
+
+    async sendBlob (request, response, blob) {
+        if (!blob) this.refuse("not-found", "no such blob");
+        response.writeHead(200, { "Content-Type": blob.mimeType, "Content-Length": blob.bytes, "Cache-Control": "public, max-age=31536000, immutable" });
+        if (request.method === "HEAD") {
+            response.end();
+            return;
+        }
+        blob.stream().on("error", () => response.destroy()).pipe(response);
+    }
+
     // --- the watch stream ---
 
     /**
@@ -129,8 +179,9 @@ class RecordsHttpServer {
         const early = [];
         let tell = notice => early.push(notice);
         const watch = await this.service().openWatch(uid, body, notice => tell(notice));
-        if (response.socket === null || response.socket.destroyed) { // gone while the watch opened
+        if (this._isClosing || response.socket === null || response.socket.destroyed) { // the server closing, or the client gone, while the watch opened
             watch.close();
+            response.destroy();
             return;
         }
         response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "close", "X-Accel-Buffering": "no" });
@@ -185,7 +236,7 @@ class RecordsHttpServer {
         if (origin && this._allowedOrigins.has(origin)) {
             response.setHeader("Access-Control-Allow-Origin", origin);
             response.setHeader("Vary", "Origin");
-            response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+            response.setHeader("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
             response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
         }
     }

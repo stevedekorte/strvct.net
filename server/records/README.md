@@ -11,12 +11,14 @@ server/records/
   index.js        createRecordsServer: the parts below, put together
   run.js          a dev server: node server/records/run.js [--database f] [--port 8787] [--origin url]
   core/           RecordsService: the routes, the checks on what a client may send, the commit protocol;
-                  InProcessNotifier: tells watchers of each commit (records-watch)
+                  InProcessNotifier: tells watchers of each commit (records-watch);
+                  BlobService: the blob routes, signed upload URLs, blob GC
+  blobs/          FileBlobStore: blob bytes as files named by their SHA-256
   storage/        SqliteRecordsStorage, on Node's built-in node:sqlite (Node 22.5 or later)
   auth/           ScopeAuthorizer (roles in the server's own tables; a user owns their home scope),
                   DevIdentity (one local user, this machine only), TokenIdentity (bearer tokens)
   http/           RecordsHttpServer: POST /records/<route>, JSON, CORS for listed origins;
-                  records-watch as Server-Sent Events
+                  records-watch as Server-Sent Events; GET and PUT /records/blobs/<hash>
   conformance/    the protocol's test suite, run against any server
 ```
 
@@ -28,14 +30,14 @@ No dependencies beyond Node. On Node 22, `node:sqlite` prints an "experimental" 
 node server/records/run.js --database records.sqlite --origin http://localhost:8000
 ```
 
-That serves `http://127.0.0.1:8787/records/<route>` to one user, `local`, from this machine only. Point a strvct app at it:
+That serves `http://127.0.0.1:8787/records/<route>` to one user, `local`, from this machine only. Blobs are files in `records.sqlite.blobs`, and blob GC sweeps hourly. Point a strvct app at it:
 
 ```javascript
 const backend = SvRecordsHttpBackend.clone().setBaseUrl("http://127.0.0.1:8787/records");
 const cloud = SvCloudRecordStore.clone().setBackend(backend);
 ```
 
-In code, `createRecordsServer({ database, identity, allowedOrigins, limits, heartbeatMs })` answers `{ http, service, storage, authorizer, notifier }`; `await http.listen(port)` starts it. `authorizer.setRole(scopeId, uid, "editor")` and `authorizer.setVisibility(scopeId, "public")` share a scope.
+In code, `createRecordsServer({ database, identity, allowedOrigins, limits, heartbeatMs, blobDirectory, maxBlobBytes })` answers `{ http, service, storage, authorizer, notifier, blobs, close }`; `await http.listen(port)` starts it. `authorizer.setRole(scopeId, uid, "editor")` and `authorizer.setVisibility(scopeId, "public")` share a scope.
 
 To follow commits live, a client watches the pools it holds (`TestRecordsWatch`):
 
@@ -43,6 +45,14 @@ To follow commits live, a client watches the pools it holds (`TestRecordsWatch`)
 const source = await SvPoolVersionSource.asyncForCloudStore(cloud); // watch here; polling for a server without it
 source.setDelegate(follower).watchPool(poolId, heldVersion).start();
 // follower.onPoolVersionSourceNewerVersion(source, poolId, version): pull records-changes, then source.noteHeldVersion(poolId, version)
+```
+
+Blobs go through `SvFsClient`, as they do against undreamedof.ai's server (`TestRecordsBlobs`):
+
+```javascript
+SvFsClient.shared().setBackend(SvRecordsServerFsBackend.clone().setRecordsBackend(backend));
+await SvFsClient.shared().asyncUploadLocalBlob({ hash, scopeRootId: "local" }); // from SvBlobPool
+const url = await SvFsClient.shared().asyncBlobUrl(hash);                       // no token needed to read it
 ```
 
 ### Plugging in other parts

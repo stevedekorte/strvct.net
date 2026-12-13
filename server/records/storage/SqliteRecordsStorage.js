@@ -8,6 +8,8 @@
  *   pools          one row per pool: version, scope, owner, placement, root class
  *   records        one row per record, a tombstone for a deleted one
  *   blob_refs      one row per (record, blob hash) its payload names
+ *   blobs          one row per stored blob: size, type, the scope it was
+ *                  uploaded to, and when GC marked it unreferenced
  *   receipts       one row per committed request, kept a week
  *   scope_members  (scope, user, role); scopes: which are public
  *
@@ -63,6 +65,14 @@ const SCHEMA = `
         uid TEXT NOT NULL,
         role TEXT NOT NULL,
         PRIMARY KEY (scope_id, uid)
+    );
+    CREATE TABLE IF NOT EXISTS blobs (
+        hash TEXT PRIMARY KEY,
+        bytes INTEGER NOT NULL,
+        mime_type TEXT,
+        scope_id TEXT,
+        created_at TEXT NOT NULL,
+        tombstone_at TEXT
     );
     CREATE TABLE IF NOT EXISTS scopes (
         scope_id TEXT PRIMARY KEY,
@@ -211,6 +221,47 @@ class SqliteRecordsAccess {
         return this.all("SELECT DISTINCT pool_id FROM blob_refs WHERE blob_hash = ?", hash).map(row => row.pool_id);
     }
 
+    isBlobReferenced (hash) {
+        return !!this.get("SELECT 1 AS found FROM blob_refs WHERE blob_hash = ? LIMIT 1", hash);
+    }
+
+    /** A stored blob: { hash, bytes, mimeType, scopeId, createdAt, tombstoneAt } | null. */
+    blob (hash) {
+        const row = this.get("SELECT * FROM blobs WHERE hash = ?", hash);
+        return row ? { hash: row.hash, bytes: row.bytes, mimeType: row.mime_type, scopeId: row.scope_id, createdAt: row.created_at, tombstoneAt: row.tombstone_at } : null;
+    }
+
+    /** Which of these hashes are stored. */
+    storedBlobHashes (hashes) {
+        if (hashes.length === 0) return [];
+        return this.all("SELECT hash FROM blobs WHERE hash IN (" + hashes.map(() => "?").join(",") + ")", ...hashes).map(row => row.hash);
+    }
+
+    /** Stores a blob's row; answers whether it is new. */
+    putBlob (blob) {
+        return this.run("INSERT OR IGNORE INTO blobs (hash, bytes, mime_type, scope_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            blob.hash, blob.bytes, blob.mimeType || null, blob.scopeId || null, blob.createdAt).changes > 0;
+    }
+
+    /** Someone still wants these blobs: GC's marks come off. */
+    clearBlobTombstones (hashes) {
+        hashes.forEach(hash => this.run("UPDATE blobs SET tombstone_at = NULL WHERE hash = ? AND tombstone_at IS NOT NULL", hash));
+    }
+
+    /** Every stored blob, for GC: [{ hash, tombstoneAt, isReferenced }]. */
+    blobsForSweep () {
+        return this.all("SELECT b.hash, b.tombstone_at, EXISTS (SELECT 1 FROM blob_refs r WHERE r.blob_hash = b.hash) AS referenced FROM blobs b")
+            .map(row => ({ hash: row.hash, tombstoneAt: row.tombstone_at, isReferenced: !!row.referenced }));
+    }
+
+    setBlobTombstone (hash, tombstoneAt) {
+        this.run("UPDATE blobs SET tombstone_at = ? WHERE hash = ?", tombstoneAt, hash);
+    }
+
+    deleteBlob (hash) {
+        this.run("DELETE FROM blobs WHERE hash = ?", hash);
+    }
+
     // --- writes (inside a transaction) ---
 
     putPool (pool) {
@@ -274,7 +325,8 @@ class SqliteRecordsStorage {
     /** Each read and membership call, queued. */
     exposeQueuedCalls () {
         ["pool", "receipt", "scopeRole", "scopeIsPublic", "setScopeRole", "setScopeVisibility", "liveRecords", "recordsSince",
-            "rootRows", "childRows", "scopeRootRows", "placedPools", "deletePool", "poolsReferencingBlob"].forEach((name) => {
+            "rootRows", "childRows", "scopeRootRows", "placedPools", "deletePool", "poolsReferencingBlob",
+            "isBlobReferenced", "blob", "storedBlobHashes", "putBlob", "clearBlobTombstones"].forEach((name) => {
             this[name] = (...args) => this.queued(() => this.access()[name](...args));
         });
     }

@@ -47,8 +47,12 @@ A client sends only the columns it owns. A write naming a server-owned column is
 `{}` → `{ protocolVersion, features, limits }`
 
 - `protocolVersion`: the major version, `1`.
-- `features`: the optional parts the server offers, by name. The only one so far is `"watch"` ([`records-watch`](#records-watch)). undreamedof.ai's server offers none; its clients learn of commits on the app's own bus.
-- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit }`, the largest commit the server takes. `backing` names the storage, for diagnostics only.
+- `features`: the optional parts the server offers, by name:
+    - `"watch"`: [`records-watch`](#records-watch).
+    - `"blobs"`: the [blob routes](#blobs).
+
+  undreamedof.ai's server names neither. Its clients learn of commits on the app's own bus, and it answers the blob routes without naming them (its reads go through Firebase Storage).
+- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit, maxBlobBytes? }`. These are the largest commit the server takes and, with blobs, the largest blob. `backing` names the storage, for diagnostics only.
 
 The client asks once, before its first commit, and waits for the answer at most 1.5 seconds; until it arrives, it uses 6,000 operations and 4 MB. A server older than `records-info` is asked `records-limits` instead (`{}` → the `limits` object above), and is read as version 1 with no features. A server should keep answering `records-limits` until its clients have all moved to `records-info`.
 
@@ -136,6 +140,25 @@ On the client, a **pool-version source** tells its delegate when a watched pool 
 
 `SvPoolVersionSource.asyncForCloudStore(cloud)` picks the watch source when the server offers it, and polling otherwise. The delegate pulls the changes, then calls `noteHeldVersion`; until it does, the source may tell it again, so a pull that failed is retried.
 
+## Blobs
+
+Feature `"blobs"`. A record names a blob by the SHA-256 of its bytes, and the blob hashes a commit's payloads name are recorded so that GC knows which blobs are in use. A hash is written `sha256:<64 hex>`, though a payload may hold the bare hex, as `SvBlobPool` writes it. These routes are the ones undreamedof.ai's server already answers and `SvFsBackend` sends, with the same answers:
+
+| Route | Takes → answers |
+|---|---|
+| `has-blobs` | `{ hashes }` (at most 500) → `{ ok, existing, missing }` |
+| `upload-blob` | `{ hash, fileData (base64, or a data URL), scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }` |
+| `blob-upload-url` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, exists, uploadUrl?, contentType? }` |
+| `finalize-blob` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }`, after the PUT |
+
+- **Uploading** needs an editor of `scopeRootId` (a scope id), and bytes that hash to the claimed hash. Otherwise it is refused with `permission-denied`.
+- **The direct path:** `blob-upload-url` gives a short-lived URL to PUT the raw bytes to, then `finalize-blob` records the blob. `SvFsClient.asyncUploadLocalBlob` tries this first, and falls back to `upload-blob` (base64 in JSON).
+- **Reading needs only the hash.** A 256-bit hash cannot be guessed, so having it is the permission, so an `<img>`, or a service with no token, can fetch a blob. On strvct's server, `GET <base>/blobs/<hash>` serves the bytes. undreamedof.ai's server reads blobs through Firebase Storage, whose rules allow the same thing.
+
+On strvct's server, the upload URL is `<base>/blobs/<hash>?expires=…&signature=…`, signed by the server and valid for 15 minutes. It comes back relative to the base URL, and `SvRecordsServerFsBackend` makes it whole.
+
+**GC** is two-phase over the recorded references, as on undreamedof.ai's server. A sweep marks each blob that no record names. A blob still marked and still unnamed after the grace period (24 hours) is deleted. The mark comes off when a record names the blob again, or when `has-blobs`, `blob-upload-url`, `upload-blob` or `finalize-blob` asks for it. Deleting a pool removes its references, so its blobs then go the same way.
+
 ## Errors
 
 A refusal is an error with a `code`, given to the client as `error.code`:
@@ -154,7 +177,8 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 ## Limits
 
 - **Per commit:** `maxOpsPerCommit` writes plus deletes, across both pools of a paired commit, and `maxBytesPerCommit` of payload. undreamedof.ai's server takes 6,000 operations and 16 MB, in one transaction. A larger commit is refused with `failed-precondition`. The client sizes its commits from `records-info` and does not send one it knows will be refused.
-- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`.
+- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`; 500 hashes for `has-blobs`.
+- **Blobs:** `maxBlobBytes` per blob (64 MB on strvct's server). A larger one is refused with `payload-too-large`.
 
 ## Versioning
 
@@ -166,5 +190,4 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 
 From Plans/Records Server:
 
-- **Content-addressed blob routes** (has, get and put by hash).
 - **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.

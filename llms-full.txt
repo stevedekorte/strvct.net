@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-13 · 0659aaf4
+Site build: STRVCT · 2026-12-13 · 0317a6c6
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -5785,6 +5785,7 @@ Binary assets are stored using **Content-Addressable Storage (CAS)**:
 
 - [Local Object Pools](../Local%20Object%20Pools/index.html): Domain object graph persistence.
 - [Cloud Object Pools](../Cloud%20Object%20Pools/index.html): Cloud record synchronization.
+- [Records Protocol](../Records%20Protocol/index.html#blobs): the blob routes a server answers. strvct's own records server (`server/records`) stores blobs as files by their hash, and `SvRecordsServerFsBackend` points `SvFsClient` at it.
 
 
 ---
@@ -6058,8 +6059,12 @@ A client sends only the columns it owns. A write naming a server-owned column is
 `{}` → `{ protocolVersion, features, limits }`
 
 - `protocolVersion`: the major version, `1`.
-- `features`: the optional parts the server offers, by name. The only one so far is `"watch"` ([`records-watch`](#records-watch)). undreamedof.ai's server offers none; its clients learn of commits on the app's own bus.
-- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit }`, the largest commit the server takes. `backing` names the storage, for diagnostics only.
+- `features`: the optional parts the server offers, by name:
+    - `"watch"`: [`records-watch`](#records-watch).
+    - `"blobs"`: the [blob routes](#blobs).
+
+  undreamedof.ai's server names neither. Its clients learn of commits on the app's own bus, and it answers the blob routes without naming them (its reads go through Firebase Storage).
+- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit, maxBlobBytes? }`. These are the largest commit the server takes and, with blobs, the largest blob. `backing` names the storage, for diagnostics only.
 
 The client asks once, before its first commit, and waits for the answer at most 1.5 seconds; until it arrives, it uses 6,000 operations and 4 MB. A server older than `records-info` is asked `records-limits` instead (`{}` → the `limits` object above), and is read as version 1 with no features. A server should keep answering `records-limits` until its clients have all moved to `records-info`.
 
@@ -6147,6 +6152,25 @@ On the client, a **pool-version source** tells its delegate when a watched pool 
 
 `SvPoolVersionSource.asyncForCloudStore(cloud)` picks the watch source when the server offers it, and polling otherwise. The delegate pulls the changes, then calls `noteHeldVersion`; until it does, the source may tell it again, so a pull that failed is retried.
 
+## Blobs
+
+Feature `"blobs"`. A record names a blob by the SHA-256 of its bytes, and the blob hashes a commit's payloads name are recorded so that GC knows which blobs are in use. A hash is written `sha256:<64 hex>`, though a payload may hold the bare hex, as `SvBlobPool` writes it. These routes are the ones undreamedof.ai's server already answers and `SvFsBackend` sends, with the same answers:
+
+| Route | Takes → answers |
+|---|---|
+| `has-blobs` | `{ hashes }` (at most 500) → `{ ok, existing, missing }` |
+| `upload-blob` | `{ hash, fileData (base64, or a data URL), scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }` |
+| `blob-upload-url` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, exists, uploadUrl?, contentType? }` |
+| `finalize-blob` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }`, after the PUT |
+
+- **Uploading** needs an editor of `scopeRootId` (a scope id), and bytes that hash to the claimed hash. Otherwise it is refused with `permission-denied`.
+- **The direct path:** `blob-upload-url` gives a short-lived URL to PUT the raw bytes to, then `finalize-blob` records the blob. `SvFsClient.asyncUploadLocalBlob` tries this first, and falls back to `upload-blob` (base64 in JSON).
+- **Reading needs only the hash.** A 256-bit hash cannot be guessed, so having it is the permission, so an `<img>`, or a service with no token, can fetch a blob. On strvct's server, `GET <base>/blobs/<hash>` serves the bytes. undreamedof.ai's server reads blobs through Firebase Storage, whose rules allow the same thing.
+
+On strvct's server, the upload URL is `<base>/blobs/<hash>?expires=…&signature=…`, signed by the server and valid for 15 minutes. It comes back relative to the base URL, and `SvRecordsServerFsBackend` makes it whole.
+
+**GC** is two-phase over the recorded references, as on undreamedof.ai's server. A sweep marks each blob that no record names. A blob still marked and still unnamed after the grace period (24 hours) is deleted. The mark comes off when a record names the blob again, or when `has-blobs`, `blob-upload-url`, `upload-blob` or `finalize-blob` asks for it. Deleting a pool removes its references, so its blobs then go the same way.
+
 ## Errors
 
 A refusal is an error with a `code`, given to the client as `error.code`:
@@ -6165,7 +6189,8 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 ## Limits
 
 - **Per commit:** `maxOpsPerCommit` writes plus deletes, across both pools of a paired commit, and `maxBytesPerCommit` of payload. undreamedof.ai's server takes 6,000 operations and 16 MB, in one transaction. A larger commit is refused with `failed-precondition`. The client sizes its commits from `records-info` and does not send one it knows will be refused.
-- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`.
+- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`; 500 hashes for `has-blobs`.
+- **Blobs:** `maxBlobBytes` per blob (64 MB on strvct's server). A larger one is refused with `payload-too-large`.
 
 ## Versioning
 
@@ -6177,7 +6202,6 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 
 From Plans/Records Server:
 
-- **Content-addressed blob routes** (has, get and put by hash).
 - **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.
 
 
@@ -8438,7 +8462,7 @@ Source: /docs/Plans/Meta%20Plan/
 
 The order to do the other plans in, why, and what should change in them first.
 
-**As of:** 2026-12-13. Every plan page opens with a status line; this page orders them. The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 4 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
+**As of:** 2026-12-13. Every plan page opens with a status line; this page orders them. The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 5 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
 
 ## Next Steps
 
@@ -8452,7 +8476,7 @@ Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-1
 2. **The conformance suite**, ported from the app's `recordsContract.test.js` and proved against the app's backings before anything is built on it.
 3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend**, with a headless strvct test that opens, commits and reads a pool through them.
 
-**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Blobs and the Spanner extraction (steps 5 and 6) follow; step 6 changes production storage and needs its own go.
+**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Step 5, blobs, followed. The server stores blobs as files by their hash, with the same routes as undreamedof.ai's server, so `SvFsClient` works against it unchanged, and blob GC runs from the references commits record. Step 6, the Spanner extraction, is what is left. It changes production storage and needs its own go.
 
 ### 2. Navigation Feedback: measure first
 
@@ -8527,7 +8551,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
 | [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
-| [Records Server](../Records%20Server/) | Steps 1 to 4 built 2026-12-13 | Step 5 (blobs) next; step 6 needs its own go. |
+| [Records Server](../Records%20Server/) | Steps 1 to 5 built 2026-12-13 | Step 6 (Spanner) needs its own go. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
@@ -8912,7 +8936,7 @@ Source: /docs/Plans/Records%20Server/
 
 A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
-**Status:** agreed 2026-12-01; steps 1 to 4 done 2026-12-13; step 5 (blobs) is next. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 5 done 2026-12-13; step 6 (Spanner) is next, and needs its own go. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -9006,7 +9030,27 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
     - a source fed by the app.
 
     Turning off the notifier failed 4 checks. Turning off the read check failed 2. The test also found a bug: closing the server hung while a client watched, because an ended stream's socket stayed open as a keep-alive connection. Watch sockets are now destroyed on close.
-5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
+5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`. **Done 2026-12-13.** The routes are on the Records Protocol page (Blobs).
+    - **Routes:** the plan's "has, get and put by hash" became the routes undreamedof.ai's server already answers, with the same answers: `has-blobs`, `upload-blob`, `blob-upload-url` and `finalize-blob`. `SvFsClient` then works against either server unchanged.
+    - **Server:** `core/BlobService` holds the routes, the signed upload URLs and GC. `blobs/FileBlobStore` writes each file under its hash only after the bytes hash to it. A `blobs` table in the SQLite storage holds the size, type and GC mark.
+    - **Client:** `SvRecordsServerFsBackend` is the `SvFsBackend` for this server.
+    - **Reading needs only the hash,** as undreamedof.ai's storage rules already decide. So `GET <base>/blobs/<hash>` takes no token.
+    - **GC** is the app's two-phase sweep. `run.js` sweeps hourly.
+
+    `TestRecordsBlobs` (22 checks) covers:
+    - an image a document names goes up by the signed PUT and comes back on another device with no token;
+    - `has-blobs` and `upload-blob`;
+    - eight refusals;
+    - blobs surviving a restart;
+    - GC: marking, deleting after the grace period, unmarking, and a deleted pool's blobs.
+
+    Turning off the hash check failed 1 check, the signature check 2, and GC's reference check 4.
+
+    Two things came out of it:
+    - `TestRecordsWatch` still hung sometimes, now 3 runs in 10 under load. A watch that was still opening when the server began to close opened afterwards, and held the close open. It is now cut, and a 2-second backstop cuts whatever is left. Timed, the closes finish in under 400 ms without the backstop.
+    - Opening the home pool after the shared `SvBlobPool` was already open under another name emptied it, in the test's order. An app opens the home pool first, so it does not meet this. The cause is not found yet; it is recorded here to look at.
+
+    The conformance suite does not cover blobs: running it on undreamedof.ai's server would need the Storage emulator.
 6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
 
 ## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)

@@ -32,7 +32,8 @@
  *
  * A notifier (core/InProcessNotifier.js), when given, is told of each pool a
  * commit moves, after the commit lands; with one the server offers the
- * "watch" feature (`openWatch`).
+ * "watch" feature (`openWatch`). A BlobService (core/BlobService.js), when
+ * given, adds the blob routes and the "blobs" feature.
  */
 
 const checks = require("./protocolChecks");
@@ -49,14 +50,17 @@ const MAX_WATCHED = 1000;
 class RecordsService {
 
     /**
-     * @param {Object} options - { storage, authorizer, notifier?, limits?: { maxOpsPerCommit, maxBytesPerCommit } }
+     * @param {Object} options - { storage, authorizer, notifier?, blobs?: BlobService, limits?: { maxOpsPerCommit, maxBytesPerCommit } }
      */
     constructor (options) {
         this._storage = options.storage;
         this._authorizer = options.authorizer;
         this._notifier = options.notifier || null;
+        this._blobs = options.blobs || null;
         this._limits = Object.assign({ backing: options.storage.backingName(), maxOpsPerCommit: 6000, maxBytesPerCommit: 16 * 1024 * 1024 }, options.limits || {});
+        if (this._blobs) this._limits.maxBlobBytes = this._blobs.maxBlobBytes();
         this._routes = this.newRoutes();
+        if (this._blobs) this._blobs.routes().forEach((route, name) => this._routes.set(name, route));
     }
 
     storage () {
@@ -75,8 +79,12 @@ class RecordsService {
         return this._notifier;
     }
 
+    blobs () {
+        return this._blobs;
+    }
+
     features () {
-        return this.notifier() ? ["watch"] : [];
+        return [this.notifier() ? "watch" : null, this.blobs() ? "blobs" : null].filter(Boolean);
     }
 
     newRoutes () {

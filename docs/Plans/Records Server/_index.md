@@ -3,7 +3,7 @@ subtitle: A reference server for SvCloudRecordStore's protocol, so a strvct app 
 ---
 # Records Server
 
-**Status:** agreed 2026-12-01; steps 1 to 4 done 2026-12-13; step 5 (blobs) is next. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 5 done 2026-12-13; step 6 (Spanner) is next, and needs its own go. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -97,7 +97,27 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
     - a source fed by the app.
 
     Turning off the notifier failed 4 checks. Turning off the read check failed 2. The test also found a bug: closing the server hung while a client watched, because an ended stream's socket stayed open as a keep-alive connection. Watch sockets are now destroyed on close.
-5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
+5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`. **Done 2026-12-13.** The routes are on the Records Protocol page (Blobs).
+    - **Routes:** the plan's "has, get and put by hash" became the routes undreamedof.ai's server already answers, with the same answers: `has-blobs`, `upload-blob`, `blob-upload-url` and `finalize-blob`. `SvFsClient` then works against either server unchanged.
+    - **Server:** `core/BlobService` holds the routes, the signed upload URLs and GC. `blobs/FileBlobStore` writes each file under its hash only after the bytes hash to it. A `blobs` table in the SQLite storage holds the size, type and GC mark.
+    - **Client:** `SvRecordsServerFsBackend` is the `SvFsBackend` for this server.
+    - **Reading needs only the hash,** as undreamedof.ai's storage rules already decide. So `GET <base>/blobs/<hash>` takes no token.
+    - **GC** is the app's two-phase sweep. `run.js` sweeps hourly.
+
+    `TestRecordsBlobs` (22 checks) covers:
+    - an image a document names goes up by the signed PUT and comes back on another device with no token;
+    - `has-blobs` and `upload-blob`;
+    - eight refusals;
+    - blobs surviving a restart;
+    - GC: marking, deleting after the grace period, unmarking, and a deleted pool's blobs.
+
+    Turning off the hash check failed 1 check, the signature check 2, and GC's reference check 4.
+
+    Two things came out of it:
+    - `TestRecordsWatch` still hung sometimes, now 3 runs in 10 under load. A watch that was still opening when the server began to close opened afterwards, and held the close open. It is now cut, and a 2-second backstop cuts whatever is left. Timed, the closes finish in under 400 ms without the backstop.
+    - Opening the home pool after the shared `SvBlobPool` was already open under another name emptied it, in the test's order. An app opens the home pool first, so it does not meet this. The cause is not found yet; it is recorded here to look at.
+
+    The conformance suite does not cover blobs: running it on undreamedof.ai's server would need the Storage emulator.
 6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
 
 ## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)

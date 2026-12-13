@@ -5,5 +5,6 @@
     "SvFsFolder.js",
     "SvFsBlob.js",
     "SvFsClient.js",
+    "SvRecordsServerFsBackend.js",
     "firebase/_imports.json"
 ]
