@@ -100,7 +100,6 @@ async function main () {
     defineClasses();
     const SvPersistentObjectPool = SvGlobals.get("SvPersistentObjectPool");
     const SvLocalRecordStore = SvGlobals.get("SvLocalRecordStore");
-    const SvObjectPool = SvGlobals.get("SvObjectPool");
     const TestWinMessage = SvGlobals.get("TestWinMessage");
     const newMessage = (text) => { const m = TestWinMessage.clone(); m.setText(text); return m; };
 
