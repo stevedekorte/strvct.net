@@ -252,7 +252,9 @@
 
     /**
      * @description Ensures content is fetched. If already fetched, returns immediately.
-     * If unfetched, triggers fetch from contentSource.
+     * If unfetched, triggers fetch from contentSource; callers that ask while
+     * a fetch is in flight share it. A "fetching" state loaded from storage
+     * (the app closed mid-fetch) has no fetch behind it, so it fetches again.
      * @returns {Promise<SvSyncableJsonGroup>} This node after fetching completes
      * @category Fetching
      */
@@ -260,57 +262,67 @@
         if (this.isFetched()) {
             return this;
         }
+        return this.inFlightPromiseNamed("fetch", () => this.asyncFetchContent());
+    }
 
-        if (this.isFetching()) {
-            // Already fetching - wait for the existing promise
-            return this._fetchPromise;
-        }
-
+    /**
+     * @description Fetches the content from contentSource, unless the node
+     * was edited locally while the fetch was in flight (local wins).
+     * @returns {Promise<SvSyncableJsonGroup>} This node
+     * @category Fetching
+     */
+    async asyncFetchContent () {
         const source = this.contentSource();
         if (!source) {
             throw new Error("Cannot fetch: no contentSource set on " + this.svTypeId());
         }
-
         this.setFetchState("fetching");
-
         const fetchStartTime = Date.now();
-
-        this._fetchPromise = (async () => {
-            try {
-                const json = await source.asyncFetchItem(this.jsonId());
-
-                // Check if local modifications occurred during the async fetch
-                const localMod = this.localLastModified();
-                if (localMod && localMod > fetchStartTime) {
-                    // Local wins - user edited while fetch was in flight
-                    this.isDebugging() && console.log("CLOUDSYNC [SvSyncableJsonGroup] Local modifications during fetch, skipping cloud data for:", this.svTypeId());
-                    this.setFetchState("fetched");
-                    return this;
-                }
-
-                if (json) {
-                    this.setCloudJson(json);
-                }
+        try {
+            const json = await source.asyncFetchItem(this.jsonId());
+            const localMod = this.localLastModified();
+            if (localMod && localMod > fetchStartTime) {
+                this.isDebugging() && console.log("CLOUDSYNC [SvSyncableJsonGroup] Local modifications during fetch, skipping cloud data for:", this.svTypeId());
                 this.setFetchState("fetched");
-                // Notify that we synced from cloud
-                if (this.didSyncFromCloud) {
-                    const timestamp = this.cloudLastModified() || Date.now();
-                    this.didSyncFromCloud(timestamp);
-                }
                 return this;
-            } catch (error) {
-                this.setFetchState("fetchError");
-                console.error("Failed to fetch content for " + this.svTypeId() + ": " + error.message);
-
-                // Handle incompatible cloud data format - notify user and delete cloud item
-                if (source.handleCloudItemError) {
-                    await source.handleCloudItemError(this.jsonId(), error);
-                }
-                throw error;
             }
-        })();
+            this.applyFetchedJson(json);
+            return this;
+        } catch (error) {
+            await this.onFetchError(source, error);
+            throw error;
+        }
+    }
 
-        return this._fetchPromise;
+    /**
+     * @description Takes fetched content in, and notes that it came from the
+     * cloud.
+     * @param {Object|null} json
+     * @category Fetching
+     */
+    applyFetchedJson (json) {
+        if (json) {
+            this.setCloudJson(json);
+        }
+        this.setFetchState("fetched");
+        if (this.didSyncFromCloud) {
+            this.didSyncFromCloud(this.cloudLastModified() || Date.now());
+        }
+    }
+
+    /**
+     * @description Records a failed fetch, and lets the source handle an
+     * item it cannot read (an incompatible format: tell the user, delete it).
+     * @param {Object} source
+     * @param {Error} error
+     * @category Fetching
+     */
+    async onFetchError (source, error) {
+        this.setFetchState("fetchError");
+        console.error("Failed to fetch content for " + this.svTypeId() + ": " + error.message);
+        if (source.handleCloudItemError) {
+            await source.handleCloudItemError(this.jsonId(), error);
+        }
     }
 
     /**
