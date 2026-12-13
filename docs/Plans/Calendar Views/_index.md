@@ -3,7 +3,7 @@ subtitle: Conventional calendar grids for picking a day, laid out by the generic
 ---
 # Calendar Views
 
-**Status:** steps 1 to 4 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`, `SvWeekdayOfMonthField`); step 5 (a full date, `SvCalendarDateField`) is designed (2026-12-12) and next. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
+**Status:** steps 1 to 4 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`, `SvWeekdayOfMonthField`); step 5 (a full date, `SvCalendarDateField`) built 2026-12-12; step 6 (the calendar protocol) is next when an app needs another calendar. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
 
 ![A mock-up of the pickers: the day of the month, the weekday of the month, and a full date drawn as a grid on a desktop and as drill-in lists on a watch](mockup.png)
 
@@ -183,6 +183,14 @@ Years 2016–2027        2026                   December 2026
 
 Both are static, pure and headless, and take the calendar from step 6 when it exists.
 
+**As built (2026-12-12).** `SvCalendarDateField` (the years window), `SvCalendarYearNode`, `SvCalendarMonthNode` (an `SvOptionsNode` whose target is the field, through `date()` / `setDate()`) and `SvCalendarWindowAction` (the three buttons, an `SvActionField` that fills its row), in `fields/subclasses/calendar/`; `tests/headless/TestCalendarDateField.js` (47 checks). Seen in Chromium and WebKit at 1300 and 390 px wide with `?thrash=1`: no forced layouts from the picker.
+
+- **Months by short name** ("Sep"): a full "September" clipped in a third of a column. The breadcrumb reads "2026 › Dec".
+- **Where the pick is:** a year's subtitle names the picked day ("Dec 24") and a month's its ordinal ("24th"), so the window and the year show the way to it.
+- **The blanks** before the 1st are a no-break space, so they have a line's height and the row's rules line up.
+- **On a phone** a pick steps back to the year after a moment, as single-pick options already do there (`SvOptionNodeTile.maybeAutoPopAfterPick`).
+- **A cleared pick** follows the slot, as in step 3: a second tap clears a nullable date and keeps one that cannot be null.
+
 ### 6. A hook for other calendars
 
 The items come from questions about the calendar: how many days a month has, how long a week is, what the names are. If those go through a small calendar protocol, with the Gregorian calendar via `Intl` as the only implementation, an app with a different calendar (an invented world's, say: 30-day months, ten-day weeks, festival days between months) gets correct grids without a view change. Plan the protocol's shape with step 5, and do not build a second calendar until an app needs one.
@@ -197,7 +205,7 @@ Events calendars (week and day views, timed events, overlaps, dragging), date ra
 2. **Done 2026-12-10.** **Options as a grid**: the layout slots on `SvOptionsNode`, `isLabelOnly` and `spansRow` items, the role hint, and the pick changing in place instead of rebuilding. A headless test: an options grid keeps its cells across a pick and rebuilds them when its items change.
 3. **Done 2026-12-10.** **`SvDayOfMonthField`**, opted into with `setFieldInspectorClassName`, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
 4. **Done 2026-12-10.** **`SvWeekdayOfMonthField`**, opted into with `setFieldInspectorClassName` (not a `WeekdayOfMonth` slot type, for the reason in step 3), and its summary, with the same kind of headless test.
-5. **`SvCalendarDateField`** (design 5): the `YYYY-MM-DD` value, the years window with earlier, later and today, the year's months and the month's days computed lazily, the locale week start, and the two short-month helpers. Headless tests: picking down the tree sets the value; the window moves by 12; a month starts on the right weekday in two locales (Monday and Sunday first); February in a leap year; the helpers for the 31st and the last day in February and April under both rules, and "the 5th" never being asked of the weekday form. Then a look in the browser, wide and narrow (Chromium and WebKit, `?thrash=1`).
+5. **Done 2026-12-12.** **`SvCalendarDateField`** (design 5): the `YYYY-MM-DD` value, the years window with earlier, later and today, the year's months and the month's days computed lazily, the locale week start, and the two short-month helpers. Headless tests: picking down the tree sets the value; the window moves by 12; a month starts on the right weekday in two locales (Monday and Sunday first); February in a leap year; the helpers for the 31st and the last day in February and April under both rules, and "the 5th" never being asked of the weekday form. Then a look in the browser, wide and narrow (Chromium and WebKit, `?thrash=1`).
 6. **The calendar protocol**, Gregorian only, when step 5 is done.
 
 ## Decisions (Steve, 2026-12-09)

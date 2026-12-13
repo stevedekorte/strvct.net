@@ -1,4 +1,8 @@
 [
     "SvDayOfMonthField.js",
-    "SvWeekdayOfMonthField.js"
+    "SvWeekdayOfMonthField.js",
+    "SvCalendarDateField.js",
+    "SvCalendarWindowAction.js",
+    "SvCalendarYearNode.js",
+    "SvCalendarMonthNode.js"
 ]

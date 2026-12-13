@@ -124,6 +124,33 @@
         return label(this.ordinalItems(), parts.ordinal) + " " + label(this.weekdayItems(), parts.weekday);
     }
 
+    /**
+     * @description The day a value falls on in a given month, for a
+     * schedule: "2MO" is the second Monday, "-1FR" the last Friday. Every
+     * month has at least four of each weekday and a last one, so this is
+     * never null for a valid value (unlike the 29th to 31st of
+     * SvDayOfMonthField). Null for a value that is not a weekday of the
+     * month.
+     * @param {String} value
+     * @param {Number} year
+     * @param {Number} month - 1 to 12
+     * @returns {Number|null}
+     * @category Schedules
+     */
+    static dayInMonth (value, year, month) {
+        const parts = this.partsOfValue(value);
+        if (!parts) {
+            return null;
+        }
+        const calendar = SvCalendarDateField;
+        if (parts.ordinal > 0) {
+            const first = 1 + calendar.weekdayOffset(parts.weekday, calendar.weekdayCodeOf(year, month, 1));
+            return first + 7 * (parts.ordinal - 1);
+        }
+        const last = calendar.daysInMonth(year, month);
+        return last - calendar.weekdayOffset(calendar.weekdayCodeOf(year, month, last), parts.weekday);
+    }
+
     initPrototypeSlots () {
         /**
          * @member {String} firstWeekday - the weekday the weekday list
