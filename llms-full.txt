@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-12 · a76cad77
+Site build: STRVCT · 2026-12-12 · 8c9a7e97
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -6538,7 +6538,7 @@ Source: /docs/Plans/Calendar%20Views/
 
 Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
 
-**Status:** steps 1 to 4 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`, `SvWeekdayOfMonthField`); step 5 (a full date, `SvCalendarDateField`) built 2026-12-12; step 6 (the calendar protocol) is next when an app needs another calendar. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
+**Status:** complete. Steps 1 to 4 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`, `SvWeekdayOfMonthField`); steps 5 and 6 (a full date, `SvCalendarDateField`, and the calendar protocol it draws through) built 2026-12-12. A second calendar waits for an app that needs one. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
 
 ![A mock-up of the pickers: the day of the month, the weekday of the month, and a full date drawn as a grid on a desktop and as drill-in lists on a watch](mockup.png)
 
@@ -6716,7 +6716,7 @@ Years 2016–2027        2026                   December 2026
 - `SvDayOfMonthField.dayInMonth(value, year, month, rule)`: the day number for that month, or null. `-1` is the month's last day. A day past the end gives the last day for `rule` `"clamp"` and null (skip the month) for `"skip"`.
 - `SvWeekdayOfMonthField.dayInMonth(value, year, month)`: the day number of "the 2nd Monday" or "the last Friday" in that month. Every month has at least four of each weekday and a last one, so this is never null.
 
-Both are static, pure and headless, and take the calendar from step 6 when it exists.
+Both are static, pure and headless. They stay Gregorian (see step 6).
 
 **As built (2026-12-12).** `SvCalendarDateField` (the years window), `SvCalendarYearNode`, `SvCalendarMonthNode` (an `SvOptionsNode` whose target is the field, through `date()` / `setDate()`) and `SvCalendarWindowAction` (the three buttons, an `SvActionField` that fills its row), in `fields/subclasses/calendar/`; `tests/headless/TestCalendarDateField.js` (47 checks). Seen in Chromium and WebKit at 1300 and 390 px wide with `?thrash=1`: no forced layouts from the picker.
 
@@ -6730,6 +6730,18 @@ Both are static, pure and headless, and take the calendar from step 6 when it ex
 
 The items come from questions about the calendar: how many days a month has, how long a week is, what the names are. If those go through a small calendar protocol, with the Gregorian calendar via `Intl` as the only implementation, an app with a different calendar (an invented world's, say: 30-day months, ten-day weeks, festival days between months) gets correct grids without a view change. Plan the protocol's shape with step 5, and do not build a second calendar until an app needs one.
 
+**As built (2026-12-12).** Three pieces in `fields/subclasses/calendar/`:
+
+- **`SvCalendarProtocol`**: what a calendar answers. Weeks: `weekdayCodes()` (their count is the week's length), `weekdayName(code, style)`, `weekdayCodeOf(year, month, day)`, `defaultFirstWeekday(localeTag)`. Months: `monthsInYear(year)`, `daysInMonth(year, month)`, `monthName(month, style)`. Dates: `todayParts(now)` (null for a calendar with no mapping from real time) and `summaryForParts(parts)`. Dates are `{ year, month, day }`, numbered from 1.
+- **`SvCalendar`**: the base class, with what follows from those answers for every calendar: the week's length and offsets, whether a day exists, and reading and writing `YYYY-MM-DD` values. A calendar subclasses it and declares the protocol with `addProtocol`, which refuses one that is missing a method and names it.
+- **`SvGregorianCalendar`**: the one implementation, a singleton, through `Date` and `Intl` (the arithmetic that step 5 first put in `SvCalendarDateField`).
+
+`SvCalendarDateField` gains a `calendar` slot (configuration, not stored; null is the Gregorian calendar). The years window, a year's months and a month's grid all ask it, so a month's column count is the calendar's week length, and "Today" is left out where the calendar has no today. A date is written in the same `YYYY-MM-DD` digits in every calendar.
+
+- **Festival days between months** are not a separate idea: a calendar gives them a short month of their own, and its weekdays carry on through it.
+- **The day-of-month and weekday-of-month pickers stay Gregorian.** Their values are iCalendar's (`BYMONTHDAY`, `BYDAY`), which name the seven Gregorian weekdays and assume months of at most 31 days, and their short-month helpers ask `SvGregorianCalendar`. Another calendar would need its own forms of those values. The day of the month would be cheap to generalize (its cells to the calendar's longest month), and is left until an app asks.
+- **Tested** in `TestCalendarDateField` (57 checks): the Gregorian calendar conforms; a calendar missing methods is refused; and an invented calendar (weeks of ten days, three 30-day months and a 5-day festival month, no today) draws ten to a row under its own weekday names, its own month names and summary, no "Today", and refuses dates it lacks. The browser picker is unchanged in Chromium and WebKit, wide and narrow, with no forced layouts.
+
 ## Out of scope
 
 Events calendars (week and day views, timed events, overlaps, dragging), date ranges, times and time zones, and editing recurrence rules. The app that schedules owns the rule. strvct supplies the parts of it a person picks.
@@ -6741,7 +6753,7 @@ Events calendars (week and day views, timed events, overlaps, dragging), date ra
 3. **Done 2026-12-10.** **`SvDayOfMonthField`**, opted into with `setFieldInspectorClassName`, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
 4. **Done 2026-12-10.** **`SvWeekdayOfMonthField`**, opted into with `setFieldInspectorClassName` (not a `WeekdayOfMonth` slot type, for the reason in step 3), and its summary, with the same kind of headless test.
 5. **Done 2026-12-12.** **`SvCalendarDateField`** (design 5): the `YYYY-MM-DD` value, the years window with earlier, later and today, the year's months and the month's days computed lazily, the locale week start, and the two short-month helpers. Headless tests: picking down the tree sets the value; the window moves by 12; a month starts on the right weekday in two locales (Monday and Sunday first); February in a leap year; the helpers for the 31st and the last day in February and April under both rules, and "the 5th" never being asked of the weekday form. Then a look in the browser, wide and narrow (Chromium and WebKit, `?thrash=1`).
-6. **The calendar protocol**, Gregorian only, when step 5 is done.
+6. **Done 2026-12-12.** **The calendar protocol**, Gregorian only: `SvCalendarProtocol`, `SvCalendar` and `SvGregorianCalendar`, with the date field drawing through it and a headless check with an invented calendar.
 
 ## Decisions (Steve, 2026-12-09)
 
@@ -6769,6 +6781,7 @@ Steve accepted the recommendations for step 5:
 - **2026-12-11, clearing a pick** (Steve): a second tap on a picked date chose the 15th: the option was unpicked, null written, and the non-nullable slot fell back to its initial value. Now a second tap on the pick clears it only where the slot accepts null (the cell unfills, the summary reads "No selection"); where it does not, the pick stays. A visible "No selection" option was tried first and dropped the same day: no pick is the empty state. Also: cells after a row-filling cell are placed, and reached by the arrow keys, by where they are rather than by their index; option labels are centered exactly; the outline means only "the keyboard cursor is here": it follows the arrow keys onto every cell, the pick included, and a click or tap shows none (`:focus-visible`), while the cursor no longer fills its cell like a pick; picker grids are ruled, with an option to drop their outer lines.
 - **2026-12-10, step 4 built** (Claude, at Steve's go): `TestWeekdayOfMonthField` (made through `Slot.newInspectorField`; the two grids and their items; picks write the slot keeping the other part; the slot moving both picks with the same cells; an unset value; a Sunday week start; summaries and valid values), and checked in a browser at 1100px and 390px: Last then Friday reads "Last Friday", no page errors. Its forced layouts (one per click) all come from `SvRightEdgePanGestureRecognizer` measuring the column under the pointer, which every app has, not from the pickers.
 - **2026-12-09, the UI chooses** (Steve): the presentation may differ by UI; a watch may want Miller columns instead of a grid. So a full date is modeled as a lazy tree of levels (years window, year, month, day) rather than one picker with a position, the nodes give roles only, and each UI draws grids, columns or its own picker from the same nodes.
+- **2026-12-12, steps 5 and 6 built** (Claude, at Steve's go): the date picker with the recommendations accepted that day, then the calendar protocol, which moved step 5's Gregorian arithmetic into `SvGregorianCalendar`. The day-of-month and weekday-of-month pickers stay Gregorian because their iCalendar values are. The plan is complete.
 
 
 ---

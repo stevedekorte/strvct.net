@@ -7,8 +7,8 @@
 /**
  * @class SvCalendarYearNode
  * @extends SvStorableNode
- * @classdesc A year in SvCalendarDateField's picker: its twelve months,
- * three to a row, built when the year is first opened. Temporary, never
+ * @classdesc A year in SvCalendarDateField's picker: its months (twelve in
+ * the Gregorian calendar), three to a row, built when the year is first opened. Temporary, never
  * stored. Its subtitle names the picked day when the date is in this year
  * ("Dec 3"), so the window shows where the pick is.
  */
@@ -72,6 +72,15 @@
     }
 
     /**
+     * @description The field's calendar.
+     * @returns {SvCalendar}
+     * @category Calendar
+     */
+    calendar () {
+        return this.dateField().activeCalendar();
+    }
+
+    /**
      * @description The picked day, when the date is in this year ("Dec 3").
      * @returns {String|null}
      * @category Summary
@@ -81,7 +90,7 @@
         if (!parts || parts.year !== this.year()) {
             return null;
         }
-        return SvCalendarDateField.monthName(parts.month, "short") + " " + parts.day;
+        return this.calendar().monthName(parts.month, "short") + " " + parts.day;
     }
 
     /**
@@ -91,7 +100,7 @@
     prepareForFirstAccess () {
         super.prepareForFirstAccess();
         if (this.subnodes().length === 0) {
-            const months = Array.from({ length: 12 }, (_, i) => SvCalendarMonthNode.newFor(this.dateField(), this.year(), i + 1));
+            const months = Array.from({ length: this.calendar().monthsInYear(this.year()) }, (_, i) => SvCalendarMonthNode.newFor(this.dateField(), this.year(), i + 1));
             this.addSubnodes(months);
         }
     }

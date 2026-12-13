@@ -8,7 +8,8 @@
  * @class SvCalendarMonthNode
  * @extends SvOptionsNode
  * @classdesc A month in SvCalendarDateField's picker: an options grid of
- * its days, seven to a row under a row of weekday names, with blanks before
+ * its days, a week to a row (seven in the Gregorian calendar) under a row
+ * of weekday names, with blanks before
  * the 1st (the names and blanks are labels, never picked). The week starts
  * on the field's weekStart. Its target is the field, through date() /
  * setDate(), so a tap on a day sets the field's slot. Temporary, never
@@ -28,9 +29,10 @@
         const node = this.clone();
         node.setYear(year);
         node.setMonth(month);
-        node.setKey(SvCalendarDateField.monthName(month, "short")); // "September" clips in a third of a column
-        node.setValueMethod("date");
         node.setTarget(field);
+        node.setKey(node.calendar().monthName(month, "short")); // "September" clips in a third of a column
+        node.setChildrenGridColumnCount(node.calendar().weekLength());
+        node.setValueMethod("date");
         node.setValidItems(node.dayItems());
         return node;
     }
@@ -62,7 +64,7 @@
         this.setShouldStoreSubnodes(false);
         this.setAllowsMultiplePicks(false);
         this.setChildrenLayout("grid");
-        this.setChildrenGridColumnCount(7);
+        this.setChildrenGridColumnCount(7); // the calendar's week length, set in newFor
         this.setNodeTileClassName("SvTitledTile");
         this.setNoteIconName(null);
         this.setNodeCanAddSubnode(false);
@@ -81,12 +83,21 @@
     }
 
     /**
+     * @description The field's calendar.
+     * @returns {SvCalendar}
+     * @category Calendar
+     */
+    calendar () {
+        return this.dateField().activeCalendar();
+    }
+
+    /**
      * @description The week's start, from the field.
      * @returns {String}
      * @category Calendar
      */
     weekStart () {
-        return this.dateField() ? this.dateField().weekStart() : "MO";
+        return this.dateField().weekStart();
     }
 
     /**
@@ -105,10 +116,9 @@
      * @category Days
      */
     weekdayHeaderItems () {
-        const codes = SvCalendarDateField.weekdayCodes();
-        const start = codes.indexOf(this.weekStart());
-        const ordered = codes.slice(start).concat(codes.slice(0, start));
-        return ordered.map(code => ({ label: code.charAt(0) + code.charAt(1).toLowerCase(), subtitle: null, value: "weekday-" + code, isLabelOnly: true }));
+        const calendar = this.calendar();
+        const codes = calendar.weekdayCodesStartingOn(this.weekStart());
+        return codes.map(code => ({ label: calendar.weekdayName(code, "short"), subtitle: null, value: "weekday-" + code, isLabelOnly: true }));
     }
 
     /**
@@ -117,8 +127,8 @@
      * @category Days
      */
     blankItems () {
-        const firstCode = SvCalendarDateField.weekdayCodeOf(this.year(), this.month(), 1);
-        const count = SvCalendarDateField.weekdayOffset(firstCode, this.weekStart());
+        const calendar = this.calendar();
+        const count = calendar.weekdayOffset(calendar.weekdayCodeOf(this.year(), this.month(), 1), this.weekStart());
         return Array.from({ length: count }, (_, i) => ({ label: "\u00a0", subtitle: null, value: "blank-" + i, isLabelOnly: true })); // a space with a line's height, so the row's cells line up
     }
 
@@ -128,8 +138,9 @@
      * @category Days
      */
     dateItems () {
-        const count = SvCalendarDateField.daysInMonth(this.year(), this.month());
-        return Array.from({ length: count }, (_, i) => ({ label: String(i + 1), subtitle: null, value: SvCalendarDateField.valueForParts(this.year(), this.month(), i + 1) }));
+        const calendar = this.calendar();
+        const count = calendar.daysInMonth(this.year(), this.month());
+        return Array.from({ length: count }, (_, i) => ({ label: String(i + 1), subtitle: null, value: calendar.valueForParts(this.year(), this.month(), i + 1) }));
     }
 
     /**

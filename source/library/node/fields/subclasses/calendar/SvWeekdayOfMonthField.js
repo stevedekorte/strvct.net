@@ -142,7 +142,7 @@
         if (!parts) {
             return null;
         }
-        const calendar = SvCalendarDateField;
+        const calendar = SvGregorianCalendar.shared();
         if (parts.ordinal > 0) {
             const first = 1 + calendar.weekdayOffset(parts.weekday, calendar.weekdayCodeOf(year, month, 1));
             return first + 7 * (parts.ordinal - 1);

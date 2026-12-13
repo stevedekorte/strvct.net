@@ -1,4 +1,7 @@
 [
+    "SvCalendarProtocol.js",
+    "SvCalendar.js",
+    "SvGregorianCalendar.js",
     "SvDayOfMonthField.js",
     "SvWeekdayOfMonthField.js",
     "SvCalendarDateField.js",

@@ -101,7 +101,7 @@
         if (!this.isDayOfMonthValue(value)) {
             return null;
         }
-        const last = SvCalendarDateField.daysInMonth(year, month);
+        const last = SvGregorianCalendar.shared().daysInMonth(year, month);
         if (value === this.lastDayValue() || (value > last && rule === "clamp")) {
             return last;
         }

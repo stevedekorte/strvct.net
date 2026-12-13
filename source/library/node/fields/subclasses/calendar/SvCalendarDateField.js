@@ -22,6 +22,11 @@
  * looking one column left is the zoom; where there is not, they compact as
  * every column does.
  *
+ * The calendar is SvGregorianCalendar unless the app gives the field
+ * another (setCalendar, anything answering SvCalendarProtocol through
+ * SvCalendar): its weeks, months and names make the grids, and its dates
+ * are written in the same "YYYY-MM-DD" digits.
+ *
  * A slot opts in by naming the field (its type stays "String"):
  *
  *     const slot = this.newSlot("playDate", null);
@@ -33,165 +38,6 @@
 
     static jsonSchemaDescription () {
         return "A calendar date with no time or time zone, as \"YYYY-MM-DD\".";
-    }
-
-    // --- calendar arithmetic (Gregorian; Plans/Calendar Views step 6 puts it behind a protocol) ---
-
-    /**
-     * @description The weekday codes in iCalendar order, Monday first.
-     * @returns {Array<String>}
-     * @category Calendar
-     */
-    static weekdayCodes () {
-        return ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-    }
-
-    /**
-     * @description How many days a month has.
-     * @param {Number} year
-     * @param {Number} month - 1 to 12
-     * @returns {Number}
-     * @category Calendar
-     */
-    static daysInMonth (year, month) {
-        return new Date(Date.UTC(year, month, 0)).getUTCDate();
-    }
-
-    /**
-     * @description The weekday code of a day ("MO" … "SU").
-     * @param {Number} year
-     * @param {Number} month - 1 to 12
-     * @param {Number} day
-     * @returns {String}
-     * @category Calendar
-     */
-    static weekdayCodeOf (year, month, day) {
-        const sundayFirst = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-        return this.weekdayCodes()[(sundayFirst + 6) % 7];
-    }
-
-    /**
-     * @description How many days after a week's start a weekday falls
-     * (0 to 6).
-     * @param {String} code - a weekday code
-     * @param {String} weekStart - the weekday code the week starts on
-     * @returns {Number}
-     * @category Calendar
-     */
-    static weekdayOffset (code, weekStart) {
-        const codes = this.weekdayCodes();
-        return (codes.indexOf(code) - codes.indexOf(weekStart) + 7) % 7;
-    }
-
-    /**
-     * @description A month's English name, long ("December") or short
-     * ("Dec"). Translated at the model→view boundary like any label.
-     * @param {Number} month - 1 to 12
-     * @param {String} [style="long"]
-     * @returns {String}
-     * @category Calendar
-     */
-    static monthName (month, style = "long") {
-        const format = new Intl.DateTimeFormat("en-US", { month: style, timeZone: "UTC" });
-        return format.format(new Date(Date.UTC(2000, month - 1, 1)));
-    }
-
-    /**
-     * @description The first day of the week for a locale: its week info
-     * where the platform has it, else by region (Sunday in the regions that
-     * start there, Monday elsewhere, as ISO 8601 does).
-     * @param {String} [localeTag] - defaults to the runtime's locale
-     * @returns {String} a weekday code
-     * @category Calendar
-     */
-    static defaultFirstWeekday (localeTag) {
-        const tag = localeTag || new Intl.DateTimeFormat().resolvedOptions().locale;
-        const locale = new Intl.Locale(tag);
-        const info = Type.isFunction(locale.getWeekInfo) ? locale.getWeekInfo() : locale.weekInfo;
-        if (info && Number.isInteger(info.firstDay)) {
-            return this.weekdayCodes()[info.firstDay - 1]; // 1 is Monday, 7 is Sunday
-        }
-        const region = locale.maximize().region;
-        return this.sundayFirstRegions().includes(region) ? "SU" : "MO";
-    }
-
-    /**
-     * @description Regions whose weeks start on Sunday, for platforms
-     * without week info.
-     * @returns {Array<String>}
-     * @category Calendar
-     */
-    static sundayFirstRegions () {
-        return ["US", "CA", "MX", "BR", "JP", "KR", "TW", "HK", "IL", "PH", "IN", "ZA", "SA", "PE", "CO", "VE", "GT", "PA", "DO", "PR"];
-    }
-
-    // --- values ---
-
-    /**
-     * @description The parts of a value ({ year, month, day }), or null if it
-     * is not a calendar date that exists ("2026-02-30" is not).
-     * @param {*} v
-     * @returns {Object|null}
-     * @category Values
-     */
-    static partsOfValue (v) {
-        const match = Type.isString(v) ? v.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
-        if (!match) {
-            return null;
-        }
-        const parts = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
-        const isReal = parts.month >= 1 && parts.month <= 12 && parts.day >= 1 && parts.day <= this.daysInMonth(parts.year, parts.month);
-        return isReal ? parts : null;
-    }
-
-    /**
-     * @description Whether a value is a calendar date ("2026-12-03").
-     * @param {*} v
-     * @returns {Boolean}
-     * @category Values
-     */
-    static isCalendarDateValue (v) {
-        return this.partsOfValue(v) !== null;
-    }
-
-    /**
-     * @description The value for a year, month and day.
-     * @param {Number} year
-     * @param {Number} month - 1 to 12
-     * @param {Number} day
-     * @returns {String}
-     * @category Values
-     */
-    static valueForParts (year, month, day) {
-        const pad = (n, width) => String(n).padStart(width, "0");
-        return pad(year, 4) + "-" + pad(month, 2) + "-" + pad(day, 2);
-    }
-
-    /**
-     * @description Today's date where the code runs.
-     * @param {Date} [now]
-     * @returns {String}
-     * @category Values
-     */
-    static todayValue (now = new Date()) {
-        return this.valueForParts(now.getFullYear(), now.getMonth() + 1, now.getDate());
-    }
-
-    /**
-     * @description The summary for a value ("Thursday, December 3, 2026"),
-     * or null for a value that is not a calendar date. English, like every
-     * label.
-     * @param {*} v
-     * @returns {String|null}
-     * @category Values
-     */
-    static summaryForValue (v) {
-        const parts = this.partsOfValue(v);
-        if (!parts) {
-            return null;
-        }
-        const options = { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" };
-        return new Intl.DateTimeFormat("en-US", options).format(new Date(Date.UTC(parts.year, parts.month - 1, parts.day)));
     }
 
     /**
@@ -215,6 +61,19 @@
     }
 
     initPrototypeSlots () {
+        /**
+         * @member {SvCalendar|null} calendar - the calendar the picker
+         * draws; null for the Gregorian one. Configuration, not stored.
+         * @category Configuration
+         */
+        {
+            const slot = this.newSlot("calendar", null);
+            slot.setShouldStoreSlot(false);
+            slot.setDuplicateOp("copyValue");
+            slot.setSlotType("SvCalendar");
+            slot.setAllowsNullValue(true);
+        }
+
         /**
          * @member {String|null} firstWeekday - the weekday a month's rows
          * start on ("MO", "SU"); null for the locale's. Configuration, not
@@ -273,7 +132,16 @@
      * @category Configuration
      */
     weekStart () {
-        return this.firstWeekday() || SvCalendarDateField.defaultFirstWeekday();
+        return this.firstWeekday() || this.activeCalendar().defaultFirstWeekday();
+    }
+
+    /**
+     * @description The calendar drawn: the one given, or the Gregorian.
+     * @returns {SvCalendar}
+     * @category Configuration
+     */
+    activeCalendar () {
+        return this.calendar() || SvGregorianCalendar.shared();
     }
 
     // --- the value, read and written through the slot ---
@@ -286,7 +154,7 @@
      */
     date () {
         const v = this.value();
-        return SvCalendarDateField.isCalendarDateValue(v) ? v : null;
+        return this.activeCalendar().isDateValue(v) ? v : null;
     }
 
     /**
@@ -298,7 +166,7 @@
      * @category Value
      */
     setDate (v) {
-        const isAccepted = (v === null) ? this.allowsNoDate() : SvCalendarDateField.isCalendarDateValue(v);
+        const isAccepted = (v === null) ? this.allowsNoDate() : this.activeCalendar().isDateValue(v);
         if (isAccepted && v !== this.value()) {
             this.setValue(v);
             this.syncLevels();
@@ -323,7 +191,7 @@
      * @category Value
      */
     dateParts () {
-        return SvCalendarDateField.partsOfValue(this.date());
+        return this.activeCalendar().partsOfValue(this.date());
     }
 
     // --- the years window ---
@@ -336,8 +204,7 @@
     prepareForFirstAccess () {
         super.prepareForFirstAccess();
         if (this.windowStart() === null) {
-            const parts = this.dateParts() || SvCalendarDateField.partsOfValue(SvCalendarDateField.todayValue());
-            this.setWindowStart(SvCalendarDateField.windowStartFor(parts.year));
+            this.setWindowStart(SvCalendarDateField.windowStartFor(this.yearToShow()));
         }
         if (this.subnodes().length === 0) {
             this.setupWindow();
@@ -345,8 +212,19 @@
     }
 
     /**
+     * @description The year the window first shows: the value's, else
+     * today's, else year 1 (a calendar with no today).
+     * @returns {Number}
+     * @category Years Window
+     */
+    yearToShow () {
+        const parts = this.dateParts() || this.activeCalendar().todayParts(new Date());
+        return parts ? parts.year : 1;
+    }
+
+    /**
      * @description The window's cells: earlier years, its twelve years,
-     * later years, today.
+     * later years, and today where the calendar has one.
      * @returns {SvCalendarDateField}
      * @category Years Window
      */
@@ -357,7 +235,9 @@
         this.addSubnode(SvCalendarWindowAction.newFor(this, "Earlier years", "showEarlierYears"));
         this.addSubnodes(years);
         this.addSubnode(SvCalendarWindowAction.newFor(this, "Later years", "showLaterYears"));
-        this.addSubnode(SvCalendarWindowAction.newFor(this, "Today", "pickToday"));
+        if (this.activeCalendar().todayValue() !== null) {
+            this.addSubnode(SvCalendarWindowAction.newFor(this, "Today", "pickToday"));
+        }
         return this;
     }
 
@@ -386,8 +266,11 @@
      * @category Years Window
      */
     pickToday () {
-        const today = SvCalendarDateField.todayValue();
-        const start = SvCalendarDateField.windowStartFor(SvCalendarDateField.partsOfValue(today).year);
+        const today = this.activeCalendar().todayValue();
+        if (today === null) {
+            return this;
+        }
+        const start = SvCalendarDateField.windowStartFor(this.activeCalendar().partsOfValue(today).year);
         if (start !== this.windowStart()) {
             this.setWindowStart(start);
             this.setupWindow();
@@ -435,7 +318,7 @@
      * @category Validation
      */
     validateValue (v) {
-        if (v !== null && !SvCalendarDateField.isCalendarDateValue(v)) {
+        if (v !== null && !this.activeCalendar().isDateValue(v)) {
             return "not a calendar date (YYYY-MM-DD): " + JSON.stringify(v);
         }
         return super.validateValue(v);
@@ -451,7 +334,7 @@
      * @category Summary
      */
     subtitle () {
-        return SvCalendarDateField.summaryForValue(this.value()) || "No selection";
+        return this.activeCalendar().summaryForValue(this.value()) || "No selection";
     }
 
     /**

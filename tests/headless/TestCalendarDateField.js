@@ -3,7 +3,8 @@
 "use strict";
 
 /**
- * Headless test: the calendar date picker (Plans/Calendar Views, step 5).
+ * Headless test: the calendar date picker and its calendars (Plans/Calendar
+ * Views, steps 5 and 6).
  *
  * - a slot names SvCalendarDateField and Slot.newInspectorField makes one;
  * - values: "YYYY-MM-DD" dates that exist (not "2026-02-30"), the summary;
@@ -15,7 +16,10 @@
  * - picking down the tree sets the slot; the pick moves between months; a
  *   second tap clears a nullable slot and keeps a non-nullable one;
  * - the short-month helpers: SvDayOfMonthField.dayInMonth under "clamp"
- *   and "skip", SvWeekdayOfMonthField.dayInMonth.
+ *   and "skip", SvWeekdayOfMonthField.dayInMonth;
+ * - the calendar protocol (step 6): the Gregorian calendar conforms, one
+ *   missing a method is refused, and an invented calendar (ten-day weeks,
+ *   three months and a festival month, no today) draws its own grids.
  *
  * Usage (from the strvct root):
  *   node source/boot/index-builder/ImportsIndexer.js   # re-index edited sources
@@ -97,21 +101,107 @@ const labels = (month) => month.subnodes().map(sn => sn.title().replace("\u00a0"
 const pickedValue = (month) => month.subnodes().filter(sn => sn.isPicked()).map(sn => sn.value()).join();
 const dayOption = (month, day) => month.subnodes().find(sn => !sn.nodeIsLabelOnly() && sn.title() === String(day));
 
+/**
+ * An invented world's calendar: weeks of ten days, three months of 30 days
+ * and a festival month of 5, and no mapping from real time.
+ */
+function defineInventedCalendar () {
+    const SvCalendar = SvGlobals.get("SvCalendar");
+    return (class TestInventedCalendar extends SvCalendar {
+        initPrototype () {
+            this.addProtocol(SvGlobals.get("SvCalendarProtocol"));
+        }
+        weekdayCodes () {
+            return ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D0"];
+        }
+        weekdayName (code, style) {
+            return style === "short" ? code : "Day " + code.slice(1);
+        }
+        weekdayCodeOf (year, month, day) {
+            const dayOfYear = (month - 1) * 30 + day - 1; // the festival month follows the three of 30
+            return this.weekdayCodes()[(year * 95 + dayOfYear) % 10];
+        }
+        defaultFirstWeekday () {
+            return "D1";
+        }
+        monthsInYear () {
+            return 4;
+        }
+        daysInMonth (year, month) {
+            return month === 4 ? 5 : 30;
+        }
+        monthName (month, style) {
+            const names = ["Frost", "Thaw", "Bloom", "Revels"];
+            return style === "short" ? names[month - 1].slice(0, 3) : names[month - 1];
+        }
+        todayParts () {
+            return null;
+        }
+        summaryForParts (parts) {
+            return parts.day + " " + this.monthName(parts.month, "long") + ", year " + parts.year;
+        }
+    }.initThisClass());
+}
+
+/** The calendar protocol: conformance, and an invented calendar's grids. */
+function checkCalendars (gregorian, Nullable) {
+    console.log("\nThe calendar protocol");
+    const SvCalendarProtocol = SvGlobals.get("SvCalendarProtocol");
+    check(gregorian.conformsToProtocol(SvCalendarProtocol), "the Gregorian calendar conforms");
+    let refused = false;
+    try {
+        (class TestHalfCalendar extends SvGlobals.get("SvCalendar") {
+            initPrototype () {
+                this.addProtocol(SvCalendarProtocol);
+            }
+            weekdayCodes () {
+                return ["A"];
+            }
+        }.initThisClass());
+    } catch (e) {
+        refused = e.message.includes("daysInMonth");
+    }
+    check(refused, "a calendar missing methods is refused, naming them");
+
+    const invented = defineInventedCalendar().clone();
+    const event = Nullable.clone();
+    event.setPlayDate("0007-02-11");
+    const field = event.thisPrototype().slotNamed("playDate").newInspectorField();
+    field.setTarget(event);
+    field.setCalendar(invented);
+    field.prepareForFirstAccess();
+    check(field.subtitle() === "11 Thaw, year 7", "the summary is the calendar's (" + field.subtitle() + ")");
+    check(field.subnodes().every(sn => sn.title() !== "Today") && field.subnodes().last().title() === "Later years", "no Today in a calendar with no today");
+    const year7 = yearOf(field, 7);
+    year7.prepareForFirstAccess();
+    check(year7.subnodes().map(m => m.title()).join() === "Fro,Tha,Blo,Rev" && year7.subtitle() === "Tha 11", "four months, by the calendar's short names; the year says Tha 11");
+    const thaw = monthOf(field, 7, 2);
+    const thawLabels = labels(thaw);
+    check(thaw.nodeChildrenGridColumnCount() === 10 && thawLabels.slice(0, 10).join() === invented.weekdayCodes().join(), "ten to a row under the calendar's weekday names");
+    const blanks = invented.weekdayOffset(invented.weekdayCodeOf(7, 2, 1), "D1");
+    check(thawLabels.slice(10, 10 + blanks).every(l => l === "") && thawLabels[10 + blanks] === "1" && thaw.subnodes().filter(sn => !sn.nodeIsLabelOnly()).length === 30, "the 1st falls under its weekday after " + blanks + " blanks; 30 days");
+    check(monthOf(field, 7, 4).subnodes().filter(sn => !sn.nodeIsLabelOnly()).length === 5, "the festival month has 5 days");
+    dayOption(monthOf(field, 7, 4), 5).toggle();
+    check(event.playDate() === "0007-04-05", "picking the festival's 5th sets 0007-04-05");
+    field.setDate("0007-04-06");
+    check(event.playDate() === "0007-04-05" && !invented.isDateValue("0007-05-01") && gregorian.isDateValue("0007-05-01"), "dates the calendar lacks are refused (the festival's 6th, a fifth month)");
+}
+
 async function main () {
     await boot();
-    const SvCalendarDateField = SvGlobals.get("SvCalendarDateField");
     const SvDayOfMonthField = SvGlobals.get("SvDayOfMonthField");
     const SvWeekdayOfMonthField = SvGlobals.get("SvWeekdayOfMonthField");
+    const gregorian = SvGlobals.get("SvGregorianCalendar").shared();
     const { Nullable, Required } = defineEvents();
 
     console.log("Values");
-    check(SvCalendarDateField.isCalendarDateValue("2026-12-03"), "2026-12-03 is a date");
-    check(!SvCalendarDateField.isCalendarDateValue("2026-02-30") && !SvCalendarDateField.isCalendarDateValue("2026-13-01") && !SvCalendarDateField.isCalendarDateValue("2026-1-5") && !SvCalendarDateField.isCalendarDateValue(20261203), "Feb 30, month 13, unpadded and numbers are not");
-    check(SvCalendarDateField.isCalendarDateValue("2024-02-29") && !SvCalendarDateField.isCalendarDateValue("2026-02-29"), "Feb 29 only in a leap year");
-    check(SvCalendarDateField.valueForParts(812, 3, 7) === "0812-03-07", "parts pad to YYYY-MM-DD (" + SvCalendarDateField.valueForParts(812, 3, 7) + ")");
-    check(SvCalendarDateField.summaryForValue("2026-12-03") === "Thursday, December 3, 2026", "the summary (" + SvCalendarDateField.summaryForValue("2026-12-03") + ")");
-    check(SvCalendarDateField.todayValue(new Date(2026, 11, 31, 23, 59)) === "2026-12-31", "today is the local day, not UTC's");
-    check(SvCalendarDateField.defaultFirstWeekday("en-US") === "SU" && SvCalendarDateField.defaultFirstWeekday("en-GB") === "MO" && SvCalendarDateField.defaultFirstWeekday("de-DE") === "MO", "the locale's week start: Sunday for en-US, Monday for en-GB and de-DE");
+    check(gregorian.isDateValue("2026-12-03"), "2026-12-03 is a date");
+    check(!gregorian.isDateValue("2026-02-30") && !gregorian.isDateValue("2026-13-01") && !gregorian.isDateValue("2026-1-5") && !gregorian.isDateValue(20261203), "Feb 30, month 13, unpadded and numbers are not");
+    check(gregorian.isDateValue("2024-02-29") && !gregorian.isDateValue("2026-02-29"), "Feb 29 only in a leap year");
+    check(gregorian.valueForParts(812, 3, 7) === "0812-03-07", "parts pad to YYYY-MM-DD (" + gregorian.valueForParts(812, 3, 7) + ")");
+    check(gregorian.summaryForValue("2026-12-03") === "Thursday, December 3, 2026", "the summary (" + gregorian.summaryForValue("2026-12-03") + ")");
+    check(gregorian.todayValue(new Date(2026, 11, 31, 23, 59)) === "2026-12-31", "today is the local day, not UTC's");
+    check(gregorian.defaultFirstWeekday("en-US") === "SU" && gregorian.defaultFirstWeekday("en-GB") === "MO" && gregorian.defaultFirstWeekday("de-DE") === "MO", "the locale's week start: Sunday for en-US, Monday for en-GB and de-DE");
 
     console.log("\nA slot names the field; the years window");
     const event = Nullable.clone();
@@ -186,7 +276,7 @@ async function main () {
     field2.setDate("2026-02-30");
     check(event.playDate() === "2026-11-05", "an impossible date is refused");
     field.pickToday();
-    const today = SvCalendarDateField.todayValue();
+    const today = gregorian.todayValue();
     const todayYear = Number(today.slice(0, 4));
     check(event.playDate() === today && field.yearNodes().some(y => y.year() === todayYear), "Today picks today and shows its year (" + event.playDate() + ")");
 
@@ -199,6 +289,8 @@ async function main () {
     check(SvWeekdayOfMonthField.dayInMonth("2MO", 2026, 12) === 14 && SvWeekdayOfMonthField.dayInMonth("4SU", 2026, 2) === 22, "the 2nd Monday is the 14th; the 4th Sunday of February 2026 the 22nd");
     check(SvWeekdayOfMonthField.dayInMonth("-1FR", 2026, 12) === 25 && SvWeekdayOfMonthField.dayInMonth("-1TH", 2026, 12) === 31 && SvWeekdayOfMonthField.dayInMonth("-1SA", 2026, 2) === 28, "the last Friday is the 25th, the last Thursday the 31st, the last Saturday of February the 28th");
     check(SvWeekdayOfMonthField.dayInMonth("5SA", 2026, 12) === null, "\"5th\" is not a value, so it is never asked");
+
+    checkCalendars(gregorian, Nullable);
 
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);
