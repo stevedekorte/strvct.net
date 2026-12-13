@@ -16,6 +16,10 @@
  *
  * A server that wants a token gets it from `authorizationHeaderFunction`, an
  * async function answering the header's value ("Bearer …") or null.
+ *
+ * `asyncWatch` reads the records-watch stream (Server-Sent Events over a
+ * POST, read with fetch: EventSource can only GET and cannot send a token).
+ * SvWatchPoolVersionSource uses it.
  */
 (class SvRecordsHttpBackend extends ProtoClass {
 
@@ -66,9 +70,69 @@
         return headers;
     }
 
-    async asyncPost (url, args) {
+    /**
+     * @description Watches pools: calls `onEvent(event, data)` for each event
+     * of the records-watch stream ("ready" with `{ versions, refused }`, then
+     * "version" with `{ poolId, version }`) until the stream ends, then
+     * resolves. Aborting `signal` ends it quietly; a refusal or a lost
+     * connection rejects.
+     * @param {Array<String>} poolIds
+     * @param {Function} onEvent - (event, data)
+     * @param {AbortSignal} signal
+     * @returns {Promise}
+     * @category Watching
+     */
+    async asyncWatch (poolIds, onEvent, signal) {
+        assert(this.baseUrl(), "SvRecordsHttpBackend has no baseUrl");
+        const response = await this.asyncPost(this.baseUrl() + "/records-watch", { poolIds: poolIds }, signal);
+        if (!response.ok) {
+            throw this.errorFor("records-watch", response.status, await this.asyncJsonOf(response));
+        }
         try {
-            return await fetch(url, { method: "POST", headers: await this.asyncHeaders(), body: JSON.stringify(args) });
+            await this.asyncReadEvents(response.body.getReader(), onEvent);
+        } catch (error) {
+            if (!signal.aborted) {
+                throw error;
+            }
+        }
+    }
+
+    /**
+     * @description Reads Server-Sent Events as the records server writes
+     * them (each a block of lines ending in a blank line; `data` is JSON).
+     * @param {ReadableStreamDefaultReader} reader
+     * @param {Function} onEvent - (event, data)
+     * @category Watching
+     */
+    async asyncReadEvents (reader, onEvent) {
+        const decoder = new TextDecoder();
+        let buffered = "";
+        for (let read = await reader.read(); !read.done; read = await reader.read()) {
+            buffered += decoder.decode(read.value, { stream: true });
+            const blocks = buffered.split("\n\n");
+            buffered = blocks.pop();
+            blocks.forEach(block => this.sendEventBlock(block, onEvent));
+        }
+    }
+
+    sendEventBlock (block, onEvent) {
+        let event = "message";
+        const data = [];
+        block.split("\n").forEach((line) => {
+            if (line.startsWith("event:")) {
+                event = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+                data.push(line.slice(5).trim());
+            }
+        });
+        if (data.length > 0) { // a block of comments only is a heartbeat
+            onEvent(event, JSON.parse(data.join("\n")));
+        }
+    }
+
+    async asyncPost (url, args, signal = null) {
+        try {
+            return await fetch(url, { method: "POST", headers: await this.asyncHeaders(), body: JSON.stringify(args), signal: signal });
         } catch (error) {
             const failure = new Error("records server unreachable at " + url + ": " + error.message);
             failure.code = "unavailable";

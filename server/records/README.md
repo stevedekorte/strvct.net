@@ -10,11 +10,13 @@ This folder is Node only. It is not loaded through `_imports.json`, and none of 
 server/records/
   index.js        createRecordsServer: the parts below, put together
   run.js          a dev server: node server/records/run.js [--database f] [--port 8787] [--origin url]
-  core/           RecordsService: the routes, the checks on what a client may send, the commit protocol
+  core/           RecordsService: the routes, the checks on what a client may send, the commit protocol;
+                  InProcessNotifier: tells watchers of each commit (records-watch)
   storage/        SqliteRecordsStorage, on Node's built-in node:sqlite (Node 22.5 or later)
   auth/           ScopeAuthorizer (roles in the server's own tables; a user owns their home scope),
                   DevIdentity (one local user, this machine only), TokenIdentity (bearer tokens)
-  http/           RecordsHttpServer: POST /records/<route>, JSON, CORS for listed origins
+  http/           RecordsHttpServer: POST /records/<route>, JSON, CORS for listed origins;
+                  records-watch as Server-Sent Events
   conformance/    the protocol's test suite, run against any server
 ```
 
@@ -33,11 +35,19 @@ const backend = SvRecordsHttpBackend.clone().setBaseUrl("http://127.0.0.1:8787/r
 const cloud = SvCloudRecordStore.clone().setBackend(backend);
 ```
 
-In code, `createRecordsServer({ database, identity, allowedOrigins, limits })` answers `{ http, service, storage, authorizer }`; `await http.listen(port)` starts it. `authorizer.setRole(scopeId, uid, "editor")` and `authorizer.setVisibility(scopeId, "public")` share a scope.
+In code, `createRecordsServer({ database, identity, allowedOrigins, limits, heartbeatMs })` answers `{ http, service, storage, authorizer, notifier }`; `await http.listen(port)` starts it. `authorizer.setRole(scopeId, uid, "editor")` and `authorizer.setVisibility(scopeId, "public")` share a scope.
+
+To follow commits live, a client watches the pools it holds (`TestRecordsWatch`):
+
+```javascript
+const source = await SvPoolVersionSource.asyncForCloudStore(cloud); // watch here; polling for a server without it
+source.setDelegate(follower).watchPool(poolId, heldVersion).start();
+// follower.onPoolVersionSourceNewerVersion(source, poolId, version): pull records-changes, then source.noteHeldVersion(poolId, version)
+```
 
 ### Plugging in other parts
 
-`RecordsService` takes any storage adapter and authorizer; the calls each must answer are listed at the top of `core/RecordsService.js`. An identity answers `callerOf(request)` with a uid, or null for a caller not signed in.
+`RecordsService` takes any storage adapter and authorizer, and optionally a notifier (several servers over one database need the database's own feed, behind `publish` and `subscribe`); the calls each must answer are listed at the top of `core/RecordsService.js`. An identity answers `callerOf(request)` with a uid, or null for a caller not signed in.
 
 ## The conformance suite
 

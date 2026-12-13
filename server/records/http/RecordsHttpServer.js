@@ -10,9 +10,21 @@
  *
  * `allowedOrigins` lists the browser origins (scheme, host and port) that may
  * call it from a page; none by default.
+ *
+ * `records-watch` (when the service has a notifier) answers a stream of
+ * Server-Sent Events instead of one JSON answer:
+ *
+ *   event: ready     data: { versions: { poolId: version }, refused: [poolId] }
+ *   event: version   data: { poolId, version }      (as commits land)
+ *   : ping                                          (every heartbeatMs, for proxies)
+ *
+ * It is a POST like every route, so a client reads it with fetch (EventSource
+ * can only GET and cannot send a token) and reconnects itself.
  */
 
 const http = require("node:http");
+
+const WATCH_ROUTE = "records-watch";
 
 const STATUS_FOR_CODE = {
     "invalid-argument": 400,
@@ -27,9 +39,11 @@ const STATUS_FOR_CODE = {
 class RecordsHttpServer {
 
     /**
-     * @param {Object} options - { service: RecordsService, identity, basePath?: "/records", allowedOrigins?: [] }
+     * @param {Object} options - { service: RecordsService, identity, basePath?: "/records", allowedOrigins?: [], heartbeatMs?: 25000 }
      */
     constructor (options) {
+        this._heartbeatMs = options.heartbeatMs || 25000;
+        this._watchStreams = new Set();
         this._service = options.service;
         this._identity = options.identity;
         this._basePath = options.basePath || "/records";
@@ -66,8 +80,20 @@ class RecordsHttpServer {
         });
     }
 
+    /**
+     * Stops listening. Open watch streams are cut (their sockets destroyed,
+     * not ended: an ended stream's socket would linger as a keep-alive
+     * connection and hold the close open), so it does not wait on them.
+     */
     close () {
-        return new Promise(resolve => this.server().close(() => resolve()));
+        const closed = new Promise(resolve => this.server().close(() => resolve()));
+        this._watchStreams.forEach(response => response.destroy());
+        this.server().closeIdleConnections();
+        return closed;
+    }
+
+    watchStreamCount () {
+        return this._watchStreams.size;
     }
 
     // --- one request ---
@@ -82,10 +108,46 @@ class RecordsHttpServer {
             const name = this.routeNameOf(request);
             const uid = await this.identity().callerOf(request);
             const body = await this.readJsonBody(request);
+            if (name === WATCH_ROUTE) {
+                await this.openWatchStream(response, uid, body);
+                return;
+            }
             this.send(response, 200, await this.service().answer(name, uid, body));
         } catch (error) {
             this.sendError(response, error);
         }
+    }
+
+    // --- the watch stream ---
+
+    /**
+     * Opens the watch, then streams it: the ready event, then a version event
+     * per notice. Notices that arrive while the watch opens wait for the
+     * ready event. A refusal before the stream starts is a JSON error.
+     */
+    async openWatchStream (response, uid, body) {
+        const early = [];
+        let tell = notice => early.push(notice);
+        const watch = await this.service().openWatch(uid, body, notice => tell(notice));
+        if (response.socket === null || response.socket.destroyed) { // gone while the watch opened
+            watch.close();
+            return;
+        }
+        response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "close", "X-Accel-Buffering": "no" });
+        this.writeEvent(response, "ready", { versions: watch.versions, refused: watch.refused });
+        tell = notice => this.writeEvent(response, "version", notice);
+        early.forEach(tell);
+        const heartbeat = setInterval(() => response.write(": ping\n\n"), this._heartbeatMs);
+        this._watchStreams.add(response);
+        response.on("close", () => {
+            clearInterval(heartbeat);
+            watch.close();
+            this._watchStreams.delete(response);
+        });
+    }
+
+    writeEvent (response, event, data) {
+        response.write("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n");
     }
 
     routeNameOf (request) {

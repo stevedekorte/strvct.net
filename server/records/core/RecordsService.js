@@ -29,6 +29,10 @@
  * An authorizer (auth/ScopeAuthorizer.js) answers roleOf (uid, scopeId,
  * reader), isPublic (scopeId, reader) and homeScopeOf (uid); `reader` is the
  * transaction when there is one.
+ *
+ * A notifier (core/InProcessNotifier.js), when given, is told of each pool a
+ * commit moves, after the commit lands; with one the server offers the
+ * "watch" feature (`openWatch`).
  */
 
 const checks = require("./protocolChecks");
@@ -40,15 +44,17 @@ const PAGE = 500;
 const MAX_ROOTS = 100;
 const MAX_PLACEMENT_DEPTH = 32;
 const RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_WATCHED = 1000;
 
 class RecordsService {
 
     /**
-     * @param {Object} options - { storage, authorizer, limits?: { maxOpsPerCommit, maxBytesPerCommit } }
+     * @param {Object} options - { storage, authorizer, notifier?, limits?: { maxOpsPerCommit, maxBytesPerCommit } }
      */
     constructor (options) {
         this._storage = options.storage;
         this._authorizer = options.authorizer;
+        this._notifier = options.notifier || null;
         this._limits = Object.assign({ backing: options.storage.backingName(), maxOpsPerCommit: 6000, maxBytesPerCommit: 16 * 1024 * 1024 }, options.limits || {});
         this._routes = this.newRoutes();
     }
@@ -63,6 +69,14 @@ class RecordsService {
 
     limits () {
         return this._limits;
+    }
+
+    notifier () {
+        return this._notifier;
+    }
+
+    features () {
+        return this.notifier() ? ["watch"] : [];
     }
 
     newRoutes () {
@@ -98,7 +112,7 @@ class RecordsService {
     }
 
     info () {
-        return { protocolVersion: PROTOCOL_VERSION, features: [], limits: this.limits() };
+        return { protocolVersion: PROTOCOL_VERSION, features: this.features(), limits: this.limits() };
     }
 
     // --- authorization ---
@@ -230,20 +244,28 @@ class RecordsService {
         const requestId = commit && commit.requestId;
         if (typeof requestId !== "string" || requestId.length === 0) fail("invalid-argument", "requestId is required");
         const parts = checks.commitParts(commit, this.limits());
-        return this.storage().transaction(tx => this.commitIn(tx, uid, parts, requestId));
+        const { answer, moved } = await this.storage().transaction(tx => this.commitIn(tx, uid, parts, requestId));
+        this.publishMoved(moved);
+        return answer;
     }
 
+    /** One transaction; answers the commit's answer and the pools it moved (none for a retry or a refusal). */
     async commitIn (tx, uid, parts, requestId) {
         const receipt = await tx.receipt(parts[0].poolId, requestId);
-        if (receipt) return receipt; // a retry gets the first answer
+        if (receipt) return { answer: receipt, moved: [] }; // a retry gets the first answer
         const plans = [];
         for (const part of parts) plans.push(await this.planPart(tx, uid, part));
         const blocked = plans.find(plan => plan.status !== "ready");
-        if (blocked) return this.commitAnswer(blocked.status, plans);
+        if (blocked) return { answer: this.commitAnswer(blocked.status, plans), moved: [] };
         for (const plan of plans) await this.applyPart(tx, plan);
         const answer = this.commitAnswer("committed", plans);
         await tx.putReceipt(parts[0].poolId, requestId, answer, new Date(Date.now() + RECEIPT_TTL_MS).toISOString());
-        return answer;
+        return { answer, moved: plans.map(plan => ({ poolId: plan.part.poolId, scopeId: plan.scopeId, version: plan.version })) };
+    }
+
+    /** Tells the notifier of each pool a commit moved, once the commit has landed. */
+    publishMoved (moved) {
+        if (this.notifier()) moved.forEach(notice => this.notifier().publish(notice));
     }
 
     /** Reads one pool and checks the commit against it, before anything is written. */
@@ -332,6 +354,72 @@ class RecordsService {
             frontier = next;
         }
         return found;
+    }
+
+    // --- watching ---
+
+    /**
+     * Opens a watch on pools (feature "watch"): answers the current version
+     * of each pool the caller may read, and from then on calls
+     * `onNotice({ poolId, version })` as commits move them. A pool that does
+     * not exist yet answers version 0 and is told of once created in a scope
+     * the caller may read; one in a scope it may not read is refused and not
+     * watched. Readability is decided once per scope per watch, so a role
+     * taken away is noticed at the next watch (notices carry versions only;
+     * the reads that follow are checked each time). Deleting a pool sends no
+     * notice.
+     * @param {string} uid
+     * @param {Object} body - { poolIds }
+     * @param {Function} onNotice
+     * @returns {Promise<{ versions: Object, refused: Array<string>, close: Function }>}
+     */
+    async openWatch (uid, body, onNotice) {
+        if (!this.notifier()) fail("not-found", "this server does not offer records-watch");
+        if (!uid) fail("unauthenticated", "sign in first");
+        const ids = this.watchedIds(body && body.poolIds);
+        const watch = { uid, ids: new Set(ids), readable: new Map(), onNotice };
+        const unsubscribe = this.notifier().subscribe(notice => this.tellWatch(watch, notice));
+        try {
+            const { versions, refused } = await this.watchSnapshot(watch, ids);
+            return { versions, refused, close: unsubscribe };
+        } catch (error) {
+            unsubscribe();
+            throw error;
+        }
+    }
+
+    watchedIds (poolIds) {
+        if (!Array.isArray(poolIds) || poolIds.length > MAX_WATCHED) fail("invalid-argument", "poolIds must be an array of at most " + MAX_WATCHED + " ids");
+        return [...new Set(poolIds.filter(id => typeof id === "string" && id.length > 0))];
+    }
+
+    async watchSnapshot (watch, ids) {
+        const versions = {};
+        const refused = [];
+        for (const poolId of ids) {
+            const pool = await this.storage().pool(poolId);
+            if (pool && !(await this.watchMayRead(watch, pool.scopeId))) {
+                refused.push(poolId);
+                watch.ids.delete(poolId);
+            } else {
+                versions[poolId] = pool ? pool.version : 0;
+            }
+        }
+        return { versions, refused };
+    }
+
+    /** Whether the watcher may read a scope, asked once per scope per watch. */
+    watchMayRead (watch, scopeId) {
+        if (!watch.readable.has(scopeId)) {
+            watch.readable.set(scopeId, this.assertCanRead(watch.uid, scopeId).then(() => true, () => false));
+        }
+        return watch.readable.get(scopeId);
+    }
+
+    async tellWatch (watch, notice) {
+        if (watch.ids.has(notice.poolId) && await this.watchMayRead(watch, notice.scopeId)) {
+            watch.onNotice({ poolId: notice.poolId, version: notice.version });
+        }
     }
 }
 

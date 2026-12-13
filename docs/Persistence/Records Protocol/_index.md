@@ -47,7 +47,7 @@ A client sends only the columns it owns. A write naming a server-owned column is
 `{}` → `{ protocolVersion, features, limits }`
 
 - `protocolVersion`: the major version, `1`.
-- `features`: the optional parts the server offers, by name. None exist yet; `"watch"` (Plans/Records Server, step 4) is the first planned.
+- `features`: the optional parts the server offers, by name. The only one so far is `"watch"` ([`records-watch`](#records-watch)). undreamedof.ai's server offers none; its clients learn of commits on the app's own bus.
 - `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit }`, the largest commit the server takes. `backing` names the storage, for diagnostics only.
 
 The client asks once, before its first commit, and waits for the answer at most 1.5 seconds; until it arrives, it uses 6,000 operations and 4 MB. A server older than `records-info` is asked `records-limits` instead (`{}` → the `limits` object above), and is read as version 1 with no features. A server should keep answering `records-limits` until its clients have all moved to `records-info`.
@@ -106,6 +106,36 @@ Creating a pool: `baseVersion` 0 and the root record among the writes. A root ro
 
 Removes a pool, with every record, blob reference and receipt, and every pool placed beneath it (a folder's contents). An editor of the scope may delete; a pool that does not exist is already deleted. A server may refuse pools that something else depends on: undreamedof.ai refuses a pool that a multiplayer scope names. This route is called by the file-system backend (`SvFsBackend.deletePool`), not `SvCloudRecordStore`.
 
+### `records-watch`
+
+Feature `"watch"`. `{ poolIds }` (at most 1,000) → a stream of [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html), not one JSON answer:
+
+```
+event: ready
+data: {"versions":{"<poolId>":3,"<other>":0},"refused":["<poolId>"]}
+
+event: version
+data: {"poolId":"<poolId>","version":4}
+
+: ping
+```
+
+- **`ready`** comes first. It gives the current version of each watched pool the caller may read, and lists those in a scope it may not read; those are not watched. A pool that does not exist yet has version 0, and is told of once it is created in a scope the caller may read.
+- **`version`** follows each commit that moves a watched pool, once the commit has landed.
+- **`: ping`** is a comment line, sent every 25 seconds so that proxies keep the stream open.
+
+A notice carries a version, never rows. A client holding an older version pulls `records-changes` since its own, so the read is where authorization is checked, and a lost or repeated notice does no harm. The server remembers nothing between streams. A client that reconnects gets a new `ready`, which heals any gap. Readability is decided once per scope for each stream, so a role taken away shows at the next stream; its reads are refused at once. Deleting a pool sends no notice.
+
+The route is a POST like the others, so a browser reads it with `fetch` and a stream reader. `EventSource` can only GET and cannot send an `Authorization` header. Refusals before the stream starts are the usual JSON errors.
+
+On the client, a **pool-version source** tells its delegate when a watched pool is newer than the version held (`SvPoolVersionSource`; `onPoolVersionSourceNewerVersion`). There are three kinds:
+
+- `SvWatchPoolVersionSource` holds this stream open. It reconnects with backoff from 1 to 30 seconds, and reopens the stream when the watched set changes.
+- `SvPollingPoolVersionSource` asks `records-roots` every 5 seconds. A failed poll doubles the wait, up to 60 seconds. It is the fallback for a server without `"watch"`.
+- The base class itself can be fed by an app from its own channel, through `hearVersion(poolId, version)`.
+
+`SvPoolVersionSource.asyncForCloudStore(cloud)` picks the watch source when the server offers it, and polling otherwise. The delegate pulls the changes, then calls `noteHeldVersion`; until it does, the source may tell it again, so a pull that failed is retried.
+
 ## Errors
 
 A refusal is an error with a `code`, given to the client as `error.code`:
@@ -136,6 +166,5 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 
 From Plans/Records Server:
 
-- **`records-watch`** (feature `"watch"`) will stream `{ poolId, version }` as commits land. It will use Server-Sent Events, and a client that falls behind will pull `records-changes`.
 - **Content-addressed blob routes** (has, get and put by hash).
 - **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.

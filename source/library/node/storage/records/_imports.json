@@ -6,5 +6,9 @@
     "SvMemoryRecordStore.js",
     "SvLocalRecordStore.js",
     "SvCloudRecordStore.js",
-    "SvRecordsHttpBackend.js"
+    "SvRecordsHttpBackend.js",
+    "SvPoolVersionSourceDelegateProtocol.js",
+    "SvPoolVersionSource.js",
+    "SvPollingPoolVersionSource.js",
+    "SvWatchPoolVersionSource.js"
 ]

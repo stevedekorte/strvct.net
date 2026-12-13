@@ -3,7 +3,7 @@ subtitle: A reference server for SvCloudRecordStore's protocol, so a strvct app 
 ---
 # Records Server
 
-**Status:** agreed 2026-12-01; steps 1 to 3 done 2026-12-13; step 4 (watch) is next. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 4 done 2026-12-13; step 5 (blobs) is next. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -79,7 +79,24 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
     - checks the HTTP layer's refusals and CORS.
 
     The planned split of the authorizer in two shows here. *Who the caller is* belongs to the HTTP layer (an identity). *What they may do* is the authorizer's business. So the JWT authorizer becomes a JWT identity over the same `ScopeAuthorizer`.
-4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
+4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch. **Done 2026-12-13.** The route is on the Records Protocol page.
+    - On the server, `core/InProcessNotifier` is told of each pool a commit moves, after the transaction commits. `RecordsService.openWatch` answers the watched pools' versions and relays later notices for the scopes the caller may read. `RecordsHttpServer` streams it.
+    - The stream is a POST read with `fetch`, not `EventSource`, because `EventSource` can only GET and cannot send a token. So the client reconnects itself.
+    - The stream's first event gives every watched pool's version, so a client that reconnects learns what it missed from that event and pulls only the pools that moved.
+    - On the client, there is `SvPoolVersionSource`, which an app can feed itself, with its delegate protocol, plus `SvPollingPoolVersionSource` and `SvWatchPoolVersionSource`. `SvRecordsHttpBackend.asyncWatch` reads the stream.
+    - Polling reads `records-roots`, 100 pools a call, rather than `records-changes` once per pool. The plan had named `records-changes`.
+
+    `TestRecordsWatch` (16 checks) covers:
+    - a commit told and pulled;
+    - a gap healed on connect;
+    - a pool told when it is created;
+    - refusals for another user's scope;
+    - the stream reopening for a new pool, and after the server restarts;
+    - a stopped watch leaving no listener behind;
+    - polling, and its backoff;
+    - a source fed by the app.
+
+    Turning off the notifier failed 4 checks. Turning off the read check failed 2. The test also found a bug: closing the server hung while a client watched, because an ended stream's socket stayed open as a keep-alive connection. Watch sockets are now destroyed on close.
 5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
 6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
 
