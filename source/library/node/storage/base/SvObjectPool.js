@@ -193,6 +193,11 @@
             slot.setDescription("windowed elements detached from their collection whose rows are not deleted yet — a window load skips them");
         }
         {
+            const slot = this.newSlot("isClosing", false);
+            slot.setSlotType("Boolean");
+            slot.setDescription("promiseClose is under way: no new row deletion starts (one queued behind the close's own would reach a closed store); the close deletes what was pending");
+        }
+        {
             const slot = this.newSlot("isReplica", false);
             slot.setSlotType("Boolean");
             slot.setDescription("a replica: a read-only copy of a hosted document's projection — it loads each class's replicaClass() and never stores local changes (SvObjectPool_replica)");
@@ -487,11 +492,19 @@
     async promiseClose () {
         SvSyncScheduler.shared().unscheduleTargetAndMethod(this, "commitStoreDirtyObjects");
         SvSyncScheduler.shared().unscheduleTargetAndMethod(this, "asyncCollectBlobs");
-        if (this.ownsRecordStore() && this.recordStore().isOpen()) {
-            this.recordStore().close(); // synchronous in indexeddb; child pools share it
-        }
-        if (this.isHomePool() && this.blobPool().isOpen()) {
-            await this.blobPool().close(); // child pools share it; the home pool owns it
+        this.setIsClosing(true);
+        try {
+            if (this.recordStore().isOpen()) {
+                await this.asyncDeleteLeavingWindowedRows(); // removed elements whose rows were to go on a later tick
+            }
+            if (this.ownsRecordStore() && this.recordStore().isOpen()) {
+                this.recordStore().close(); // synchronous in indexeddb; child pools share it
+            }
+            if (this.isHomePool() && this.blobPool().isOpen()) {
+                await this.blobPool().close(); // child pools share it; the home pool owns it
+            }
+        } finally {
+            this.setIsClosing(false);
         }
         this._hasOpened = false;
     }

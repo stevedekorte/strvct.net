@@ -85,6 +85,30 @@
     }
 
     /**
+     * @description The day a value falls on in a given month, for a
+     * schedule: -1 is the month's last day; a day past the end of a short
+     * month is the last day under rule "clamp" and null (skip the month)
+     * under rule "skip". Which rule applies is the schedule's, not this
+     * field's. Null for a value that is not a day of the month.
+     * @param {Number} value - 1 to 31, or -1
+     * @param {Number} year
+     * @param {Number} month - 1 to 12
+     * @param {String} [rule="clamp"] - "clamp" or "skip"
+     * @returns {Number|null}
+     * @category Schedules
+     */
+    static dayInMonth (value, year, month, rule = "clamp") {
+        if (!this.isDayOfMonthValue(value)) {
+            return null;
+        }
+        const last = SvGregorianCalendar.shared().daysInMonth(year, month);
+        if (value === this.lastDayValue() || (value > last && rule === "clamp")) {
+            return last;
+        }
+        return value <= last ? value : null;
+    }
+
+    /**
      * @description English ordinal rules, made once.
      * @returns {Intl.PluralRules}
      * @category Values

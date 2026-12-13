@@ -328,6 +328,30 @@ async function main () {
         await pool.commitStoreDirtyObjects();
     }
 
+    console.log("\nA close right after a removal still deletes the removed element's row");
+    {
+        const chatF = SvGlobals.get("TestWinChat").clone();
+        session2.setChat(chatF);
+        ["kept", "removed"].forEach(t => chatF.addSubnode(newMessage(t)));
+        await pool.commitStoreDirtyObjects();
+        const removed = chatF.subnodes().last();
+        check(pool.hasRecordForPid(removed.puuid()), "the element to remove has a row");
+        chatF.removeSubnode(removed); // its row is to go on a later tick…
+        await pool.promiseClose(); // …but the pool closes first (this was an assert on a closed store, now and then)
+        const rowKey = SvLocalRecordStore.rowKeyFor(pool.poolId(), removed.puuid());
+        check(!store.kvMap().map().has(rowKey), "the close deleted the removed element's row (a quit now would keep nothing of it)");
+        store.pools().clear();
+        pool = SvPersistentObjectPool.clone();
+        pool.setName("TestWindowedCollections");
+        pool.setRecordStore(store);
+        await pool.promiseOpen();
+        await new Promise(resolve => setTimeout(resolve, 10)); // the tick the deletion was scheduled for has passed
+        check(!pool.hasRecordForPid(removed.puuid()), "nor is it there after a reopen");
+        const chatF2 = pool.rootOrIfAbsentFromClosure(() => { throw new Error("root should exist"); }).chat();
+        chatF2.prepareToAccess();
+        check(texts(chatF2) === "kept", "on reopen the removed element is not back (" + texts(chatF2) + ")");
+    }
+
     await pool.promiseClose();
 }
 
