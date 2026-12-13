@@ -1,0 +1,140 @@
+---
+subtitle: The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
+---
+# Records Protocol
+
+`SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. The conformance suite (Plans/Records Server, step 2) will be its executable form.
+
+**Version 1.** The only server today is undreamedof.ai's (Firebase Functions over Cloud Spanner). Plans/Records Server builds a reference server in strvct.
+
+## Transport
+
+The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; the planned reference server takes `POST /records/<name>`.
+
+Every route needs a signed-in caller. The server decides who the caller is (a Firebase ID token, a JWT, one local user) and what they may read and write. The client never restates those rules; it reads them from the answers (`callerCanWrite`).
+
+## Pools, rows and scopes
+
+- **A pool** is one document: a graph of records reachable from its root record. Its id is `poolId`. A pool id may be scoped, `"<scopeId>:<localId>"`, so that pools are unique globally while each keeps its local id. The **root record**'s `objectId` is the pool's local id (the whole id when it is not scoped).
+- **A pool has a version**, an integer the server owns. A new pool is at 0 until its first commit makes it 1, and every commit adds 1.
+- **A scope** is the sharing boundary. Every pool belongs to exactly one, and who may read or write it is decided per scope. A scope's members, and their roles, are the server's business, not the protocol's.
+- **Placement**: a row may be placed under a parent by `parentId` and `orderKey`, which are set together or not at all. A pool's root row placed under a folder is how a folder holds documents. A folder is itself a pool with one row, and its root's `objectId` is the `parentId` its children name. A non-root row is placed only as an element of a windowed collection.
+
+### A row
+
+What the server answers for each record:
+
+| Field | Root row | Other rows | Owned by |
+|---|---|---|---|
+| `poolId`, `objectId` | the pool; its local id | the pool; the object's id | client |
+| `parentId`, `orderKey` | where the document is placed, or null | a windowed element's place, or null | client |
+| `payloadJson` | the record: `{ type, entries }` as a string | the same | client |
+| `scopeId` | the pool's scope | the same | server |
+| `version` | the pool's version | null | server |
+| `modifiedVersion` | the version that last wrote the row | the same | server |
+| `isDeleted` | false in every answer but a tombstone | the same | server |
+| `ownerUid` | who created the pool | null | server |
+| `state` | `"ready"` | null | server |
+| `minDeltaVersion` | the oldest version `records-changes` can answer from | null | server |
+| `generationId`, `snapshotJson` | `"1"`, null (reserved) | the same | server |
+
+A client sends only the columns it owns. A write naming a server-owned column is refused, not ignored, so a stale client cannot think it set a version.
+
+## Routes
+
+### `records-info`
+
+`{}` → `{ protocolVersion, features, limits }`
+
+- `protocolVersion`: the major version, `1`.
+- `features`: the optional parts the server offers, by name. None exist yet; `"watch"` (Plans/Records Server, step 4) is the first planned.
+- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit }`, the largest commit the server takes. `backing` names the storage, for diagnostics only.
+
+The client asks once, before its first commit, and waits for the answer at most 1.5 seconds; until it arrives, it uses 6,000 operations and 4 MB. A server older than `records-info` is asked `records-limits` instead (`{}` → the `limits` object above), and is read as version 1 with no features. A server should keep answering `records-limits` until its clients have all moved to `records-info`.
+
+### `records-open`
+
+`{ poolId }` → `{ pool: { root, records, version, state, callerCanWrite } | null }`
+
+The whole pool: its root row, and every live record except the root. `pool` is null when there is no such pool, or it was deleted. `callerCanWrite` says whether a commit by the caller would pass the write check. A caller who may not read the scope is refused (`permission-denied`).
+
+### `records-changes`
+
+`{ poolId, sinceVersion }` → `{ changes: { rows, tombstones, version, reloadRequired, callerCanWrite } | null }`
+
+Everything written after `sinceVersion`. `rows` are the live rows; `tombstones` are `{ poolId, objectId }` for the rows deleted since then. `version` is the pool's version now. When `reloadRequired` is true, the server can no longer say what changed since `sinceVersion` (its tombstones are gone), and the client opens the pool whole instead. `changes` is null when there is no pool.
+
+A client that finds its copy at the pool's version needs zero rows from this route. This is how a returning user opens a document without downloading it again.
+
+### `records-children`
+
+`{ parentId, after?, afterObjectId?, limit? }` → `{ rows }`
+
+The live rows placed under `parentId`, ordered by `(orderKey, objectId)`, starting after the cursor `(after, afterObjectId)`. Only rows in scopes the caller may read are answered, and the others are left out without an error. Pages hold at most 500 rows (the default and the cap).
+
+### `records-roots`
+
+`{ poolIds }` → `{ rows }`
+
+The root rows of up to 100 pools, without opening them: each document's row for a list. Pools that do not exist, are deleted, or are in scopes the caller may not read are left out.
+
+### `records-scope-roots`
+
+`{ scopeId, afterParentId?, afterOrderKey?, afterObjectId?, limit? }` → `{ rows, callerCanWrite }`
+
+Every ready pool's root row in a scope, ordered by `(parentId, orderKey, objectId)` with nulls first, after the cursor. Pages hold at most 500 rows. Each row's `payloadJson` is cut down to its row entries (`title`, `subtitle`, `thumbnailHash`, `rowDetailsJson`), which is what a folder shows. A folder lists from one read of its scope: its children are the rows placed under it. The scope is checked once; a caller who may not read it is refused.
+
+### `records-commit`
+
+`{ poolId, baseVersion, requestId, writes, deletes, create?, projection? }` → `{ status, version, projectionVersion? }`
+
+The one way to write. In one transaction, the server:
+
+1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week.
+2. **Compares versions.** If the pool's version is not `baseVersion`, it answers `{ status: "conflict", version }` with the current version (once it has checked the caller may write). Then the client reads the changes and tries again.
+3. **Checks the write**: the caller must be allowed to write the pool's scope. A new pool's scope is the one its id names, else `create.scopeId`, else the caller's own. A scoped id and a different `create.scopeId` are refused.
+4. **Writes**: each row in `writes` is written in full (a write replaces the row), and each `{ poolId, objectId }` in `deletes` becomes a tombstone. Every written row and tombstone is stamped with the new version, `baseVersion + 1`. The blob hashes each written payload names are recorded, so blob GC knows which blobs are still in use.
+5. **Bumps the version**, records the receipt, and answers `{ status: "committed", version }`.
+
+Creating a pool: `baseVersion` 0 and the root record among the writes. A root row written without `parentId` keeps the placement it had; any other row is unplaced unless it names one. The root record cannot be deleted by a commit (delete the pool).
+
+`projection` is a second pool, `{ poolId, baseVersion, writes, deletes, create? }`, committed in the same transaction: each pool has its own version compare and write check, and both commit or neither does. One receipt, keyed by the first pool, answers a retry of the pair. The answer adds `projectionVersion`. A server-hosted session uses it for its full state and the projection its players read, so a player never sees a state the full one did not reach.
+
+### `records-delete-pool`
+
+`{ poolId }` → `{ ok: true, deletedRecords }`
+
+Removes a pool, with every record, blob reference and receipt, and every pool placed beneath it (a folder's contents). An editor of the scope may delete; a pool that does not exist is already deleted. A server may refuse pools that something else depends on: undreamedof.ai refuses a pool that a multiplayer scope names. This route is called by the file-system backend (`SvFsBackend.deletePool`), not `SvCloudRecordStore`.
+
+## Errors
+
+A refusal is an error with a `code`, given to the client as `error.code`:
+
+| Code | Means | HTTP (undreamedof.ai) |
+|---|---|---|
+| `invalid-argument` | the request is malformed: a missing id, a server-owned column, a write for another pool | 400 |
+| `unauthenticated` | no signed-in caller | 401 |
+| `permission-denied` | the caller may not read or write that scope | 403 |
+| `failed-precondition` | the request cannot apply as things stand: a commit over the limits, a missing pool at a `baseVersion` above 0, a deleted pool | 409 |
+| anything else | the server failed; the client may retry | 500 |
+
+`asyncCommit` returns the four refusals as `{ status: "refused", code, reason }`; they call for different things. `permission-denied` cannot be saved, `unauthenticated` can once the user signs in, and the other two are a client bug. Any other error is thrown, and the commit is tried again later. A conflict is an answer, not an error.
+
+## Limits
+
+- **Per commit:** `maxOpsPerCommit` writes plus deletes, across both pools of a paired commit, and `maxBytesPerCommit` of payload. undreamedof.ai's server takes 6,000 operations and 16 MB, in one transaction. A larger commit is refused with `failed-precondition`. The client sizes its commits from `records-info` and does not send one it knows will be refused.
+- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`.
+
+## Versioning
+
+- `protocolVersion` is a **major** number. Adding a field or a route does not change it. Removing one, or changing what one means, does.
+- A client refuses a server whose major version it does not know. Once `records-info` names an unknown version, every later call from that store throws, with `code: "unsupported-protocol-version"` and a message that names both versions. Reads sent before the answer arrives are not held back.
+- Optional parts are named in `features`, so a client knows what it may use without trying it.
+
+## Planned
+
+From Plans/Records Server:
+
+- **`records-watch`** (feature `"watch"`) will stream `{ poolId, version }` as commits land. It will use Server-Sent Events, and a client that falls behind will pull `records-changes`.
+- **Content-addressed blob routes** (has, get and put by hash).
+- **A conformance suite** that any server can be run against.

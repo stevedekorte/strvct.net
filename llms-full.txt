@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-12 · 7e9de46c
+Site build: STRVCT · 2026-12-13 · da40445d
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -5491,6 +5491,7 @@ Three tiers: the in-memory model, local storage (a record store holding every ob
 - [Local Object Pools](Local%20Object%20Pools/index.html) — IndexedDB-backed persistence for domain object graphs using dirty tracking, the local record store (SvLocalRecordStore), and atomic event-loop commits.
 - [Cloud Object Pools](Cloud%20Object%20Pools/index.html) — Cloud persistence for object pools: one record per row, a version per pool, and an atomic commit protocol.
 - [Local and Cloud Blob Storage](Local%20and%20Cloud%20Blob%20Storage/index.html) — SHA-256 content-addressable binary asset storage for images, audio, video, and files.
+- [Records Protocol](Records%20Protocol/index.html) — The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
 
 
 ---
@@ -5675,15 +5676,9 @@ Edits are saved locally first at the end of the event loop. Sending them to the 
 
 ---
 
-## Staged Commits (`SvStagedRecordCommit`)
+## Commit Size
 
-For commits exceeding transaction limits (`maxOpsPerCommit()` 450 operations or 4 MB of payload), `SvStagedRecordCommit` stages the write:
-
-1. **Begin:** Reserves the next pool version via a compare-and-set operation.
-2. **Batch Writes:** Pushes row updates in sequential batches.
-3. **Finalize:** Commits the root row, version, and request receipt in a final transaction.
-
-While a stage is open, the pool answers **busy** to other readers/writers, and `SvCloudRecordStore` retries automatically (`busyRetryDelays`). If a stage is abandoned mid-way, the next access to the pool rolls back incomplete batches from saved pre-images.
+A commit is one server transaction. The server names the largest it takes (`maxOpsPerCommit`, `maxBytesPerCommit`) in `records-info`, and a larger one is refused. undreamedof.ai's server takes 6,000 operations and 16 MB, enough for a campaign in one commit. The routes, shapes, errors and versioning are on the Records Protocol page.
 
 ---
 
@@ -5709,9 +5704,8 @@ A pointer across pool boundaries is stored as `{ "**": poolId }`, naming the tar
 |---|---|
 | `SvObjectPool` | Manages live objects for a document; handles `asyncCommitToCloud` & `cloudChanges`. |
 | `SvLocalRecordStore` | Manages local IndexedDB rows (`inSyncVersionOfPool`, `asyncImportOpenedPool`). |
-| `SvCloudRecordStore` | Manages cloud record reads, commits, staged commits, and scope root listings. |
+| `SvCloudRecordStore` | Manages cloud record reads, commits, and scope root listings, over the Records Protocol. |
 | `SvMemoryRecordStore` | Reference implementation of the record store protocol for headless tests. |
-| `SvStagedRecordCommit` | Drives multi-batch commits for large payload transactions. |
 | `SvRecordRow` | Defines the serialized row shape and column constraints. |
 | `SvCloudFolder` | Manages document collections via root `parentId` references and scope listings. |
 | `SvOrderKey` | Generates fractional sort keys for document order in collections. |
@@ -8742,7 +8736,7 @@ Source: /docs/Plans/Records%20Server/
 
 A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
-**Status:** agreed 2026-12-01, not started. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; step 1 done 2026-12-13. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -8796,7 +8790,7 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 ## Steps
 
-1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server.
+1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server. **Done 2026-12-13.** The page is Persistence/Records Protocol. `records-info` answers `{ protocolVersion: 1, features: [], limits }` on undreamedof.ai's server (`records.js recordsInfo`, with a contract test), which keeps `records-limits` for older clients. `SvCloudRecordStore` asks `records-info` before its first commit, falls back to `records-limits` (read as version 1, no features) for an older server, and once a server names a major version it does not know, refuses every later call with `unsupported-protocol-version` (`TestRecordsServerInfo`). Writing it down found two stale things, both fixed: Cloud Object Pools still described staged commits (removed when the backing moved to Spanner), and a server comment still named a `"busy"` commit status.
 2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it.
 3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes.
 4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
@@ -8813,8 +8807,10 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 ## Design history
 
+
 - **2026-12-01, proposed** (Steve, Claude): prompted by the question whether strvct uses Spanner. It does not; undreamedof.ai's server does, behind the protocol. Agreed: a local backing first, Spanner second, a separate top-level server folder, a versioned protocol. Proposed here: version notices and a pull, a watch route over SSE, and a client-side source protocol that lets an app keep its own bus.
 - **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
+- **2026-12-13, step 1 built** (Claude): the protocol page and `records-info`. Reads sent before the info arrives are not held back by an unknown version; holding every read for it would add a round trip to every startup.
 
 
 ---

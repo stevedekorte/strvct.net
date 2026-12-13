@@ -106,8 +106,8 @@ function defineClasses () {
 function fakeBackendOver (memoryStore, calls) {
     return {
         callFunction: async (name, args) => {
-            if (name === "records-limits") {
-                return { backing: "firestore", maxOpsPerCommit: 450, maxBytesPerCommit: 4 * 1024 * 1024 }; // asked once; not one of the calls under test
+            if (name === "records-info") { // asked once; not one of the calls under test
+                return { protocolVersion: 1, features: [], limits: { backing: "firestore", maxOpsPerCommit: 450, maxBytesPerCommit: 4 * 1024 * 1024 } };
             }
             calls.push({ name, args });
             switch (name) {

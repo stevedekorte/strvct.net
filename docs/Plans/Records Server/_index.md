@@ -3,7 +3,7 @@ subtitle: A reference server for SvCloudRecordStore's protocol, so a strvct app 
 ---
 # Records Server
 
-**Status:** agreed 2026-12-01, not started. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; step 1 done 2026-12-13. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -57,7 +57,7 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 ## Steps
 
-1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server.
+1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server. **Done 2026-12-13.** The page is Persistence/Records Protocol. `records-info` answers `{ protocolVersion: 1, features: [], limits }` on undreamedof.ai's server (`records.js recordsInfo`, with a contract test), which keeps `records-limits` for older clients. `SvCloudRecordStore` asks `records-info` before its first commit, falls back to `records-limits` (read as version 1, no features) for an older server, and once a server names a major version it does not know, refuses every later call with `unsupported-protocol-version` (`TestRecordsServerInfo`). Writing it down found two stale things, both fixed: Cloud Object Pools still described staged commits (removed when the backing moved to Spanner), and a server comment still named a `"busy"` commit status.
 2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it.
 3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes.
 4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
@@ -74,5 +74,7 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 ## Design history
 
+
 - **2026-12-01, proposed** (Steve, Claude): prompted by the question whether strvct uses Spanner. It does not; undreamedof.ai's server does, behind the protocol. Agreed: a local backing first, Spanner second, a separate top-level server folder, a versioned protocol. Proposed here: version notices and a pull, a watch route over SSE, and a client-side source protocol that lets an app keep its own bus.
 - **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
+- **2026-12-13, step 1 built** (Claude): the protocol page and `records-info`. Reads sent before the info arrives are not held back by an unknown version; holding every read for it would add a round trip to every startup.
