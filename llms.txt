@@ -2,7 +2,7 @@
 
 > Write the domain model. Get the application.
 
-Site build: STRVCT · 2026-12-13 · da40445d
+Site build: STRVCT · 2026-12-13 · 9abd80ad
 
 ## Documentation
 
@@ -48,6 +48,7 @@ Site build: STRVCT · 2026-12-13 · da40445d
 - [Cloud Object Pools](/docs/Persistence/Cloud%20Object%20Pools/): Cloud persistence for object pools: one record per row, a version per pool, and an atomic commit protocol.
 - [Local and Cloud Blob Storage](/docs/Persistence/Local%20and%20Cloud%20Blob%20Storage/): SHA-256 content-addressable binary asset storage for images, audio, video, and files.
 - [Local Object Pools](/docs/Persistence/Local%20Object%20Pools/): IndexedDB-backed persistence for domain object graphs using dirty tracking, the local record store (SvLocalRecordStore), and atomic event-loop commits.
+- [Records Protocol](/docs/Persistence/Records%20Protocol/): The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
 - [Plans](/docs/Plans/): Design ideas, architectural directions, and planned improvements, with a meta plan for the order to do them in.
 - [Accessibility Testing & Tuning](/docs/Plans/Accessibility%20Testing%20%26%20Tuning/)
 - [Async Final Initialization](/docs/Plans/Async%20Final%20Initialization/)

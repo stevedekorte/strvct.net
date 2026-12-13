@@ -3,7 +3,7 @@ subtitle: The routes a records server answers, so SvCloudRecordStore can sync ob
 ---
 # Records Protocol
 
-`SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. The conformance suite (Plans/Records Server, step 2) will be its executable form.
+`SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
 
 **Version 1.** The only server today is undreamedof.ai's (Firebase Functions over Cloud Spanner). Plans/Records Server builds a reference server in strvct.
 
@@ -137,4 +137,4 @@ From Plans/Records Server:
 
 - **`records-watch`** (feature `"watch"`) will stream `{ poolId, version }` as commits land. It will use Server-Sent Events, and a client that falls behind will pull `records-changes`.
 - **Content-addressed blob routes** (has, get and put by hash).
-- **A conformance suite** that any server can be run against.
+- **A reference server** in `server/records/`: SQLite storage, a dev authorizer, and plain HTTP.
