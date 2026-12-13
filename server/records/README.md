@@ -4,14 +4,40 @@ A records server is what `SvCloudRecordStore` syncs object pools with. The proto
 
 This folder is Node only. It is not loaded through `_imports.json`, and none of it runs in the browser.
 
-## What is here so far
+## What is here
 
 ```
 server/records/
-  conformance/   the protocol's test suite, run against any server
+  index.js        createRecordsServer: the parts below, put together
+  run.js          a dev server: node server/records/run.js [--database f] [--port 8787] [--origin url]
+  core/           RecordsService: the routes, the checks on what a client may send, the commit protocol
+  storage/        SqliteRecordsStorage, on Node's built-in node:sqlite (Node 22.5 or later)
+  auth/           ScopeAuthorizer (roles in the server's own tables; a user owns their home scope),
+                  DevIdentity (one local user, this machine only), TokenIdentity (bearer tokens)
+  http/           RecordsHttpServer: POST /records/<route>, JSON, CORS for listed origins
+  conformance/    the protocol's test suite, run against any server
 ```
 
-These are planned (Plans/Records Server, step 3): `core/` (the routes and the commit protocol), `storage/` (the SQLite adapter first), `auth/` (a dev authorizer), and `http/` (a plain JSON server, `POST /records/<route>`).
+No dependencies beyond Node. On Node 22, `node:sqlite` prints an "experimental" warning once.
+
+### Running one
+
+```bash
+node server/records/run.js --database records.sqlite --origin http://localhost:8000
+```
+
+That serves `http://127.0.0.1:8787/records/<route>` to one user, `local`, from this machine only. Point a strvct app at it:
+
+```javascript
+const backend = SvRecordsHttpBackend.clone().setBaseUrl("http://127.0.0.1:8787/records");
+const cloud = SvCloudRecordStore.clone().setBackend(backend);
+```
+
+In code, `createRecordsServer({ database, identity, allowedOrigins, limits })` answers `{ http, service, storage, authorizer }`; `await http.listen(port)` starts it. `authorizer.setRole(scopeId, uid, "editor")` and `authorizer.setVisibility(scopeId, "public")` share a scope.
+
+### Plugging in other parts
+
+`RecordsService` takes any storage adapter and authorizer; the calls each must answer are listed at the top of `core/RecordsService.js`. An identity answers `callerOf(request)` with a uid, or null for a caller not signed in.
 
 ## The conformance suite
 
@@ -42,4 +68,4 @@ const { conformanceCases } = require("./conformance/recordsConformance");
 test.each(conformanceCases())("%s", (name, run) => run(harness));
 ```
 
-undreamedof.ai runs it this way against its Firestore and Spanner backings (`Servers/Firebase/functions/src/nodes/__tests__/recordsConformance.test.js`).
+undreamedof.ai runs it this way against its Firestore and Spanner backings (`Servers/Firebase/functions/src/nodes/__tests__/recordsConformance.test.js`). strvct runs it against this server over HTTP (`tests/headless/TestRecordsServerConformance.js`).

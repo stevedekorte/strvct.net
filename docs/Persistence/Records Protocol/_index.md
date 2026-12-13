@@ -5,11 +5,11 @@ subtitle: The routes a records server answers, so SvCloudRecordStore can sync ob
 
 `SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
 
-**Version 1.** The only server today is undreamedof.ai's (Firebase Functions over Cloud Spanner). Plans/Records Server builds a reference server in strvct.
+**Version 1.** Two servers answer it: undreamedof.ai's (Firebase Functions over Cloud Spanner), and strvct's reference server, `server/records` (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
 
 ## Transport
 
-The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; the planned reference server takes `POST /records/<name>`.
+The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; strvct's server takes `POST /records/<name>`, and answers a refusal as `{ error, code }` with the HTTP status below.
 
 Every route needs a signed-in caller. The server decides who the caller is (a Firebase ID token, a JWT, one local user) and what they may read and write. The client never restates those rules; it reads them from the answers (`callerCanWrite`).
 
@@ -116,6 +116,7 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 | `unauthenticated` | no signed-in caller | 401 |
 | `permission-denied` | the caller may not read or write that scope | 403 |
 | `failed-precondition` | the request cannot apply as things stand: a commit over the limits, a missing pool at a `baseVersion` above 0, a deleted pool | 409 |
+| `not-found` | no such route | 404 |
 | anything else | the server failed; the client may retry | 500 |
 
 `asyncCommit` returns the four refusals as `{ status: "refused", code, reason }`; they call for different things. `permission-denied` cannot be saved, `unauthenticated` can once the user signs in, and the other two are a client bug. Any other error is thrown, and the commit is tried again later. A conflict is an answer, not an error.
@@ -137,4 +138,4 @@ From Plans/Records Server:
 
 - **`records-watch`** (feature `"watch"`) will stream `{ poolId, version }` as commits land. It will use Server-Sent Events, and a client that falls behind will pull `records-changes`.
 - **Content-addressed blob routes** (has, get and put by hash).
-- **A reference server** in `server/records/`: SQLite storage, a dev authorizer, and plain HTTP.
+- **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.

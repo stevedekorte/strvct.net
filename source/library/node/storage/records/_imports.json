@@ -5,5 +5,6 @@
     "SvPoolProjection.js",
     "SvMemoryRecordStore.js",
     "SvLocalRecordStore.js",
-    "SvCloudRecordStore.js"
+    "SvCloudRecordStore.js",
+    "SvRecordsHttpBackend.js"
 ]

@@ -3,7 +3,7 @@ subtitle: A reference server for SvCloudRecordStore's protocol, so a strvct app 
 ---
 # Records Server
 
-**Status:** agreed 2026-12-01; steps 1 and 2 done 2026-12-13. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 3 done 2026-12-13; step 4 (watch) is next. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -59,7 +59,26 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server. **Done 2026-12-13.** The page is Persistence/Records Protocol. `records-info` answers `{ protocolVersion: 1, features: [], limits }` on undreamedof.ai's server (`records.js recordsInfo`, with a contract test), which keeps `records-limits` for older clients. `SvCloudRecordStore` asks `records-info` before its first commit, falls back to `records-limits` (read as version 1, no features) for an older server, and once a server names a major version it does not know, refuses every later call with `unsupported-protocol-version` (`TestRecordsServerInfo`). Writing it down found two stale things, both fixed: Cloud Object Pools still described staged commits (removed when the backing moved to Spanner), and a server comment still named a `"busy"` commit status.
 2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it. **Done 2026-12-13.** `server/records/conformance/recordsConformance.js` has 18 cases and no dependencies. It calls a server only through `callFunction(name, args)`, as the client does, and a harness supplies scope membership (`grant`, `makePublic`, `homeScopeOf`) and `reset`. It can run in plain Node (`runConformance`) or under a test framework (`conformanceCases`). undreamedof.ai runs it on both backings (`recordsConformance.test.js`), and both pass: Spanner on the emulator. To test the routes' real answers, the app's records routes now go through one table, `nodes/recordsApi.js`, which both the HTTP routes and the harness use; `recordsRoutes.test.js` covers the HTTP layer. The contract-test cases the suite now covers were removed from `recordsContract.test.js`, which keeps what the protocol does not cover: trusted reads, blob references, and deleting the pools of Nodes. A check with deliberately broken validation showed the suite catches it. Beyond the old contract test, it adds: every route refusing a caller who is not signed in, each server-owned column refused on its own, a commit exactly at the limit, `create.scopeId`, a public scope's listing, a paired commit naming one pool twice, and `records-delete-pool`.
-3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes. **Done 2026-12-13.** In `server/records/` (README there):
+    - `core/RecordsService` holds the routes, the checks and the commit protocol.
+    - `storage/SqliteRecordsStorage` is on `node:sqlite`. node:sqlite is synchronous on one connection, so every call goes through one queue, and a transaction holds it from BEGIN to COMMIT.
+    - `auth/ScopeAuthorizer` keeps scope roles in the server's own tables, and a user owns their home scope.
+    - `auth/identities` has `DevIdentity` (one local user, loopback only) and `TokenIdentity` (bearer tokens).
+    - `http/RecordsHttpServer` serves `POST /records/<route>`, with CORS for listed origins.
+    - `run.js` is a dev server.
+
+    The client side is `SvRecordsHttpBackend`.
+
+    Two tests cover it. `TestRecordsServerConformance` runs the suite over HTTP through the backend: 18 of 18 pass. Breaking receipts and the conflict check made three cases fail. `TestRecordsServer` (16 checks):
+    - syncs a real object pool to a second device and back;
+    - reads just the change;
+    - lists the scope;
+    - checks that blob references are recorded;
+    - restarts the server on the same file;
+    - sends twelve concurrent creates of one pool: one commits, eleven conflict;
+    - checks the HTTP layer's refusals and CORS.
+
+    The planned split of the authorizer in two shows here. *Who the caller is* belongs to the HTTP layer (an identity). *What they may do* is the authorizer's business. So the JWT authorizer becomes a JWT identity over the same `ScopeAuthorizer`.
 4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
 5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
 6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
@@ -79,3 +98,4 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 - **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
 - **2026-12-13, step 1 built** (Claude): the protocol page and `records-info`. Reads sent before the info arrives are not held back by an unknown version; holding every read for it would add a round trip to every startup.
 - **2026-12-13, step 2 built** (Claude): the conformance suite, passing on both of undreamedof.ai's backings. Blob references stay out of it until step 5 makes blobs part of the protocol.
+- **2026-12-13, step 3 built** (Claude): the reference server on SQLite and the client's HTTP backend. Identity and authorization are split: an identity says who the caller is, and the authorizer says what they may do. Tombstones are never pruned yet, so `minDeltaVersion` stays 0.

@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-13 · 9abd80ad
+Site build: STRVCT · 2026-12-13 · 20075892
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -6016,11 +6016,11 @@ The routes a records server answers, so SvCloudRecordStore can sync object pools
 
 `SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
 
-**Version 1.** The only server today is undreamedof.ai's (Firebase Functions over Cloud Spanner). Plans/Records Server builds a reference server in strvct.
+**Version 1.** Two servers answer it: undreamedof.ai's (Firebase Functions over Cloud Spanner), and strvct's reference server, `server/records` (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
 
 ## Transport
 
-The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; the planned reference server takes `POST /records/<name>`.
+The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; strvct's server takes `POST /records/<name>`, and answers a refusal as `{ error, code }` with the HTTP status below.
 
 Every route needs a signed-in caller. The server decides who the caller is (a Firebase ID token, a JWT, one local user) and what they may read and write. The client never restates those rules; it reads them from the answers (`callerCanWrite`).
 
@@ -6127,6 +6127,7 @@ A refusal is an error with a `code`, given to the client as `error.code`:
 | `unauthenticated` | no signed-in caller | 401 |
 | `permission-denied` | the caller may not read or write that scope | 403 |
 | `failed-precondition` | the request cannot apply as things stand: a commit over the limits, a missing pool at a `baseVersion` above 0, a deleted pool | 409 |
+| `not-found` | no such route | 404 |
 | anything else | the server failed; the client may retry | 500 |
 
 `asyncCommit` returns the four refusals as `{ status: "refused", code, reason }`; they call for different things. `permission-denied` cannot be saved, `unauthenticated` can once the user signs in, and the other two are a client bug. Any other error is thrown, and the commit is tried again later. A conflict is an answer, not an error.
@@ -6148,7 +6149,7 @@ From Plans/Records Server:
 
 - **`records-watch`** (feature `"watch"`) will stream `{ poolId, version }` as commits land. It will use Server-Sent Events, and a client that falls behind will pull `records-changes`.
 - **Content-addressed blob routes** (has, get and put by hash).
-- **A reference server** in `server/records/`: SQLite storage, a dev authorizer, and plain HTTP.
+- **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.
 
 
 ---
@@ -8408,13 +8409,13 @@ Source: /docs/Plans/Meta%20Plan/
 
 The order to do the other plans in, why, and what should change in them first.
 
-**As of:** 2026-12-13. Every plan page opens with a status line; this page orders them. The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01) and not started; client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
+**As of:** 2026-12-13. Every plan page opens with a status line; this page orders them. The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 3 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
 
 ## Next Steps
 
 Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-11-23-steps), and the 2026-11-18 set (A to C) [after it](#done-the-2026-11-18-steps).
 
-### 1. Records Server, steps 1 to 3
+### 1. Records Server, steps 1 to 3 (done 2026-12-13)
 
 [Records Server](../Records%20Server/) is agreed and is the largest gap between what strvct claims and what someone else can use: the client syncs records through a protocol that only undreamedof.ai's server speaks, and nothing outside the app says what a correct server is. Its first three steps make that true without touching production storage:
 
@@ -8422,7 +8423,7 @@ Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-1
 2. **The conformance suite**, ported from the app's `recordsContract.test.js` and proved against the app's backings before anything is built on it.
 3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend**, with a headless strvct test that opens, commits and reads a pool through them.
 
-Watch, blobs and the Spanner extraction (steps 4 to 6) follow; step 6 changes production storage and needs its own go. One open question to settle at step 3: whether Node's built-in `node:sqlite` is acceptable at the Node version we run.
+**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Watch, blobs and the Spanner extraction (steps 4 to 6) follow; step 6 changes production storage and needs its own go.
 
 ### 2. Navigation Feedback: measure first
 
@@ -8497,7 +8498,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
 | [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
-| [Records Server](../Records%20Server/) | Agreed, not started | Next step 1 above. |
+| [Records Server](../Records%20Server/) | Steps 1 to 3 built 2026-12-13 | Step 4 (watch) next; step 6 needs its own go. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
@@ -8882,7 +8883,7 @@ Source: /docs/Plans/Records%20Server/
 
 A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
-**Status:** agreed 2026-12-01; steps 1 and 2 done 2026-12-13. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 3 done 2026-12-13; step 4 (watch) is next. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -8938,7 +8939,26 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server. **Done 2026-12-13.** The page is Persistence/Records Protocol. `records-info` answers `{ protocolVersion: 1, features: [], limits }` on undreamedof.ai's server (`records.js recordsInfo`, with a contract test), which keeps `records-limits` for older clients. `SvCloudRecordStore` asks `records-info` before its first commit, falls back to `records-limits` (read as version 1, no features) for an older server, and once a server names a major version it does not know, refuses every later call with `unsupported-protocol-version` (`TestRecordsServerInfo`). Writing it down found two stale things, both fixed: Cloud Object Pools still described staged commits (removed when the backing moved to Spanner), and a server comment still named a `"busy"` commit status.
 2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it. **Done 2026-12-13.** `server/records/conformance/recordsConformance.js` has 18 cases and no dependencies. It calls a server only through `callFunction(name, args)`, as the client does, and a harness supplies scope membership (`grant`, `makePublic`, `homeScopeOf`) and `reset`. It can run in plain Node (`runConformance`) or under a test framework (`conformanceCases`). undreamedof.ai runs it on both backings (`recordsConformance.test.js`), and both pass: Spanner on the emulator. To test the routes' real answers, the app's records routes now go through one table, `nodes/recordsApi.js`, which both the HTTP routes and the harness use; `recordsRoutes.test.js` covers the HTTP layer. The contract-test cases the suite now covers were removed from `recordsContract.test.js`, which keeps what the protocol does not cover: trusted reads, blob references, and deleting the pools of Nodes. A check with deliberately broken validation showed the suite catches it. Beyond the old contract test, it adds: every route refusing a caller who is not signed in, each server-owned column refused on its own, a commit exactly at the limit, `create.scopeId`, a public scope's listing, a paired commit naming one pool twice, and `records-delete-pool`.
-3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes. **Done 2026-12-13.** In `server/records/` (README there):
+    - `core/RecordsService` holds the routes, the checks and the commit protocol.
+    - `storage/SqliteRecordsStorage` is on `node:sqlite`. node:sqlite is synchronous on one connection, so every call goes through one queue, and a transaction holds it from BEGIN to COMMIT.
+    - `auth/ScopeAuthorizer` keeps scope roles in the server's own tables, and a user owns their home scope.
+    - `auth/identities` has `DevIdentity` (one local user, loopback only) and `TokenIdentity` (bearer tokens).
+    - `http/RecordsHttpServer` serves `POST /records/<route>`, with CORS for listed origins.
+    - `run.js` is a dev server.
+
+    The client side is `SvRecordsHttpBackend`.
+
+    Two tests cover it. `TestRecordsServerConformance` runs the suite over HTTP through the backend: 18 of 18 pass. Breaking receipts and the conflict check made three cases fail. `TestRecordsServer` (16 checks):
+    - syncs a real object pool to a second device and back;
+    - reads just the change;
+    - lists the scope;
+    - checks that blob references are recorded;
+    - restarts the server on the same file;
+    - sends twelve concurrent creates of one pool: one commits, eleven conflict;
+    - checks the HTTP layer's refusals and CORS.
+
+    The planned split of the authorizer in two shows here. *Who the caller is* belongs to the HTTP layer (an identity). *What they may do* is the authorizer's business. So the JWT authorizer becomes a JWT identity over the same `ScopeAuthorizer`.
 4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
 5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
 6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
@@ -8958,6 +8978,7 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 - **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
 - **2026-12-13, step 1 built** (Claude): the protocol page and `records-info`. Reads sent before the info arrives are not held back by an unknown version; holding every read for it would add a round trip to every startup.
 - **2026-12-13, step 2 built** (Claude): the conformance suite, passing on both of undreamedof.ai's backings. Blob references stay out of it until step 5 makes blobs part of the protocol.
+- **2026-12-13, step 3 built** (Claude): the reference server on SQLite and the client's HTTP backend. Identity and authorization are split: an identity says who the caller is, and the authorizer says what they may do. Tombstones are never pruned yet, so `minDeltaVersion` stays 0.
 
 
 ---
