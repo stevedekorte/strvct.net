@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-12 · 8c9a7e97
+Site build: STRVCT · 2026-12-13 · b6a4d11e
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -5491,6 +5491,7 @@ Three tiers: the in-memory model, local storage (a record store holding every ob
 - [Local Object Pools](Local%20Object%20Pools/index.html) — IndexedDB-backed persistence for domain object graphs using dirty tracking, the local record store (SvLocalRecordStore), and atomic event-loop commits.
 - [Cloud Object Pools](Cloud%20Object%20Pools/index.html) — Cloud persistence for object pools: one record per row, a version per pool, and an atomic commit protocol.
 - [Local and Cloud Blob Storage](Local%20and%20Cloud%20Blob%20Storage/index.html) — SHA-256 content-addressable binary asset storage for images, audio, video, and files.
+- [Records Protocol](Records%20Protocol/index.html) — The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
 
 
 ---
@@ -5675,15 +5676,9 @@ Edits are saved locally first at the end of the event loop. Sending them to the 
 
 ---
 
-## Staged Commits (`SvStagedRecordCommit`)
+## Commit Size
 
-For commits exceeding transaction limits (`maxOpsPerCommit()` 450 operations or 4 MB of payload), `SvStagedRecordCommit` stages the write:
-
-1. **Begin:** Reserves the next pool version via a compare-and-set operation.
-2. **Batch Writes:** Pushes row updates in sequential batches.
-3. **Finalize:** Commits the root row, version, and request receipt in a final transaction.
-
-While a stage is open, the pool answers **busy** to other readers/writers, and `SvCloudRecordStore` retries automatically (`busyRetryDelays`). If a stage is abandoned mid-way, the next access to the pool rolls back incomplete batches from saved pre-images.
+A commit is one server transaction. The server names the largest it takes (`maxOpsPerCommit`, `maxBytesPerCommit`) in `records-info`, and a larger one is refused. undreamedof.ai's server takes 6,000 operations and 16 MB, enough for a campaign in one commit. The routes, shapes, errors and versioning are on the Records Protocol page.
 
 ---
 
@@ -5709,9 +5704,8 @@ A pointer across pool boundaries is stored as `{ "**": poolId }`, naming the tar
 |---|---|
 | `SvObjectPool` | Manages live objects for a document; handles `asyncCommitToCloud` & `cloudChanges`. |
 | `SvLocalRecordStore` | Manages local IndexedDB rows (`inSyncVersionOfPool`, `asyncImportOpenedPool`). |
-| `SvCloudRecordStore` | Manages cloud record reads, commits, staged commits, and scope root listings. |
+| `SvCloudRecordStore` | Manages cloud record reads, commits, and scope root listings, over the Records Protocol. |
 | `SvMemoryRecordStore` | Reference implementation of the record store protocol for headless tests. |
-| `SvStagedRecordCommit` | Drives multi-batch commits for large payload transactions. |
 | `SvRecordRow` | Defines the serialized row shape and column constraints. |
 | `SvCloudFolder` | Manages document collections via root `parentId` references and scope listings. |
 | `SvOrderKey` | Generates fractional sort keys for document order in collections. |
@@ -5791,6 +5785,7 @@ Binary assets are stored using **Content-Addressable Storage (CAS)**:
 
 - [Local Object Pools](../Local%20Object%20Pools/index.html): Domain object graph persistence.
 - [Cloud Object Pools](../Cloud%20Object%20Pools/index.html): Cloud record synchronization.
+- [Records Protocol](../Records%20Protocol/index.html#blobs): the blob routes a server answers. strvct's own records server (`server/records`) stores blobs as files by their hash, and `SvRecordsServerFsBackend` points `SvFsClient` at it.
 
 
 ---
@@ -6013,6 +6008,205 @@ When refactoring domain class names in code, existing stored records contain the
 
 ---
 
+<!-- Page: docs/Persistence/Records Protocol -->
+Source: /docs/Persistence/Records%20Protocol/
+
+# Records Protocol
+
+The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
+
+`SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
+
+**Version 1.** Two servers answer it: undreamedof.ai's (Firebase Functions over Cloud Spanner), and strvct's reference server, `server/records` (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
+
+## Transport
+
+The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; strvct's server takes `POST /records/<name>`, and answers a refusal as `{ error, code }` with the HTTP status below.
+
+Every route needs a signed-in caller. The server decides who the caller is (a Firebase ID token, a JWT, one local user) and what they may read and write. The client never restates those rules; it reads them from the answers (`callerCanWrite`).
+
+## Pools, rows and scopes
+
+- **A pool** is one document: a graph of records reachable from its root record. Its id is `poolId`. A pool id may be scoped, `"<scopeId>:<localId>"`, so that pools are unique globally while each keeps its local id. The **root record**'s `objectId` is the pool's local id (the whole id when it is not scoped).
+- **A pool has a version**, an integer the server owns. A new pool is at 0 until its first commit makes it 1, and every commit adds 1.
+- **A scope** is the sharing boundary. Every pool belongs to exactly one, and who may read or write it is decided per scope. A scope's members, and their roles, are the server's business, not the protocol's.
+- **Placement**: a row may be placed under a parent by `parentId` and `orderKey`, which are set together or not at all. A pool's root row placed under a folder is how a folder holds documents. A folder is itself a pool with one row, and its root's `objectId` is the `parentId` its children name. A non-root row is placed only as an element of a windowed collection.
+
+### A row
+
+What the server answers for each record:
+
+| Field | Root row | Other rows | Owned by |
+|---|---|---|---|
+| `poolId`, `objectId` | the pool; its local id | the pool; the object's id | client |
+| `parentId`, `orderKey` | where the document is placed, or null | a windowed element's place, or null | client |
+| `payloadJson` | the record: `{ type, entries }` as a string | the same | client |
+| `scopeId` | the pool's scope | the same | server |
+| `version` | the pool's version | null | server |
+| `modifiedVersion` | the version that last wrote the row | the same | server |
+| `isDeleted` | false in every answer but a tombstone | the same | server |
+| `ownerUid` | who created the pool | null | server |
+| `state` | `"ready"` | null | server |
+| `minDeltaVersion` | the oldest version `records-changes` can answer from | null | server |
+| `generationId`, `snapshotJson` | `"1"`, null (reserved) | the same | server |
+
+A client sends only the columns it owns. A write naming a server-owned column is refused, not ignored, so a stale client cannot think it set a version.
+
+## Routes
+
+### `records-info`
+
+`{}` → `{ protocolVersion, features, limits }`
+
+- `protocolVersion`: the major version, `1`.
+- `features`: the optional parts the server offers, by name:
+    - `"watch"`: [`records-watch`](#records-watch).
+    - `"blobs"`: the [blob routes](#blobs).
+
+  undreamedof.ai's server names neither. Its clients learn of commits on the app's own bus, and it answers the blob routes without naming them (its reads go through Firebase Storage).
+- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit, maxBlobBytes? }`. These are the largest commit the server takes and, with blobs, the largest blob. `backing` names the storage, for diagnostics only.
+
+The client asks once, before its first commit, and waits for the answer at most 1.5 seconds; until it arrives, it uses 6,000 operations and 4 MB. A server older than `records-info` is asked `records-limits` instead (`{}` → the `limits` object above), and is read as version 1 with no features. A server should keep answering `records-limits` until its clients have all moved to `records-info`.
+
+### `records-open`
+
+`{ poolId }` → `{ pool: { root, records, version, state, callerCanWrite } | null }`
+
+The whole pool: its root row, and every live record except the root. `pool` is null when there is no such pool, or it was deleted. `callerCanWrite` says whether a commit by the caller would pass the write check. A caller who may not read the scope is refused (`permission-denied`).
+
+### `records-changes`
+
+`{ poolId, sinceVersion }` → `{ changes: { rows, tombstones, version, reloadRequired, callerCanWrite } | null }`
+
+Everything written after `sinceVersion`. `rows` are the live rows; `tombstones` are `{ poolId, objectId }` for the rows deleted since then. `version` is the pool's version now. When `reloadRequired` is true, the server can no longer say what changed since `sinceVersion` (its tombstones are gone), and the client opens the pool whole instead. `changes` is null when there is no pool.
+
+A client that finds its copy at the pool's version needs zero rows from this route. This is how a returning user opens a document without downloading it again.
+
+### `records-children`
+
+`{ parentId, after?, afterObjectId?, limit? }` → `{ rows }`
+
+The live rows placed under `parentId`, ordered by `(orderKey, objectId)`, starting after the cursor `(after, afterObjectId)`. Only rows in scopes the caller may read are answered, and the others are left out without an error. Pages hold at most 500 rows (the default and the cap).
+
+### `records-roots`
+
+`{ poolIds }` → `{ rows }`
+
+The root rows of up to 100 pools, without opening them: each document's row for a list. Pools that do not exist, are deleted, or are in scopes the caller may not read are left out.
+
+### `records-scope-roots`
+
+`{ scopeId, afterParentId?, afterOrderKey?, afterObjectId?, limit? }` → `{ rows, callerCanWrite }`
+
+Every ready pool's root row in a scope, ordered by `(parentId, orderKey, objectId)` with nulls first, after the cursor. Pages hold at most 500 rows. Each row's `payloadJson` is cut down to its row entries (`title`, `subtitle`, `thumbnailHash`, `rowDetailsJson`), which is what a folder shows. A folder lists from one read of its scope: its children are the rows placed under it. The scope is checked once; a caller who may not read it is refused.
+
+### `records-commit`
+
+`{ poolId, baseVersion, requestId, writes, deletes, create?, projection? }` → `{ status, version, projectionVersion? }`
+
+The one way to write. In one transaction, the server:
+
+1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week.
+2. **Compares versions.** If the pool's version is not `baseVersion`, it answers `{ status: "conflict", version }` with the current version (once it has checked the caller may write). Then the client reads the changes and tries again.
+3. **Checks the write**: the caller must be allowed to write the pool's scope. A new pool's scope is the one its id names, else `create.scopeId`, else the caller's own. A scoped id and a different `create.scopeId` are refused.
+4. **Writes**: each row in `writes` is written in full (a write replaces the row), and each `{ poolId, objectId }` in `deletes` becomes a tombstone. Every written row and tombstone is stamped with the new version, `baseVersion + 1`. The blob hashes each written payload names are recorded, so blob GC knows which blobs are still in use.
+5. **Bumps the version**, records the receipt, and answers `{ status: "committed", version }`.
+
+Creating a pool: `baseVersion` 0 and the root record among the writes. A root row written without `parentId` keeps the placement it had; any other row is unplaced unless it names one. The root record cannot be deleted by a commit (delete the pool).
+
+`projection` is a second pool, `{ poolId, baseVersion, writes, deletes, create? }`, committed in the same transaction: each pool has its own version compare and write check, and both commit or neither does. One receipt, keyed by the first pool, answers a retry of the pair. The answer adds `projectionVersion`. A server-hosted session uses it for its full state and the projection its players read, so a player never sees a state the full one did not reach.
+
+### `records-delete-pool`
+
+`{ poolId }` → `{ ok: true, deletedRecords }`
+
+Removes a pool, with every record, blob reference and receipt, and every pool placed beneath it (a folder's contents). An editor of the scope may delete; a pool that does not exist is already deleted. A server may refuse pools that something else depends on: undreamedof.ai refuses a pool that a multiplayer scope names. This route is called by the file-system backend (`SvFsBackend.deletePool`), not `SvCloudRecordStore`.
+
+### `records-watch`
+
+Feature `"watch"`. `{ poolIds }` (at most 1,000) → a stream of [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html), not one JSON answer:
+
+```
+event: ready
+data: {"versions":{"<poolId>":3,"<other>":0},"refused":["<poolId>"]}
+
+event: version
+data: {"poolId":"<poolId>","version":4}
+
+: ping
+```
+
+- **`ready`** comes first. It gives the current version of each watched pool the caller may read, and lists those in a scope it may not read; those are not watched. A pool that does not exist yet has version 0, and is told of once it is created in a scope the caller may read.
+- **`version`** follows each commit that moves a watched pool, once the commit has landed.
+- **`: ping`** is a comment line, sent every 25 seconds so that proxies keep the stream open.
+
+A notice carries a version, never rows. A client holding an older version pulls `records-changes` since its own, so the read is where authorization is checked, and a lost or repeated notice does no harm. The server remembers nothing between streams. A client that reconnects gets a new `ready`, which heals any gap. Readability is decided once per scope for each stream, so a role taken away shows at the next stream; its reads are refused at once. Deleting a pool sends no notice.
+
+The route is a POST like the others, so a browser reads it with `fetch` and a stream reader. `EventSource` can only GET and cannot send an `Authorization` header. Refusals before the stream starts are the usual JSON errors.
+
+On the client, a **pool-version source** tells its delegate when a watched pool is newer than the version held (`SvPoolVersionSource`; `onPoolVersionSourceNewerVersion`). There are three kinds:
+
+- `SvWatchPoolVersionSource` holds this stream open. It reconnects with backoff from 1 to 30 seconds, and reopens the stream when the watched set changes.
+- `SvPollingPoolVersionSource` asks `records-roots` every 5 seconds. A failed poll doubles the wait, up to 60 seconds. It is the fallback for a server without `"watch"`.
+- The base class itself can be fed by an app from its own channel, through `hearVersion(poolId, version)`.
+
+`SvPoolVersionSource.asyncForCloudStore(cloud)` picks the watch source when the server offers it, and polling otherwise. The delegate pulls the changes, then calls `noteHeldVersion`; until it does, the source may tell it again, so a pull that failed is retried.
+
+## Blobs
+
+Feature `"blobs"`. A record names a blob by the SHA-256 of its bytes, and the blob hashes a commit's payloads name are recorded so that GC knows which blobs are in use. A hash is written `sha256:<64 hex>`, though a payload may hold the bare hex, as `SvBlobPool` writes it. These routes are the ones undreamedof.ai's server already answers and `SvFsBackend` sends, with the same answers:
+
+| Route | Takes → answers |
+|---|---|
+| `has-blobs` | `{ hashes }` (at most 500) → `{ ok, existing, missing }` |
+| `upload-blob` | `{ hash, fileData (base64, or a data URL), scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }` |
+| `blob-upload-url` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, exists, uploadUrl?, contentType? }` |
+| `finalize-blob` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }`, after the PUT |
+
+- **Uploading** needs an editor of `scopeRootId` (a scope id), and bytes that hash to the claimed hash. Otherwise it is refused with `permission-denied`.
+- **The direct path:** `blob-upload-url` gives a short-lived URL to PUT the raw bytes to, then `finalize-blob` records the blob. `SvFsClient.asyncUploadLocalBlob` tries this first, and falls back to `upload-blob` (base64 in JSON).
+- **Reading needs only the hash.** A 256-bit hash cannot be guessed, so having it is the permission, so an `<img>`, or a service with no token, can fetch a blob. On strvct's server, `GET <base>/blobs/<hash>` serves the bytes. undreamedof.ai's server reads blobs through Firebase Storage, whose rules allow the same thing.
+
+On strvct's server, the upload URL is `<base>/blobs/<hash>?expires=…&signature=…`, signed by the server and valid for 15 minutes. It comes back relative to the base URL, and `SvRecordsServerFsBackend` makes it whole.
+
+**GC** is two-phase over the recorded references, as on undreamedof.ai's server. A sweep marks each blob that no record names. A blob still marked and still unnamed after the grace period (24 hours) is deleted. The mark comes off when a record names the blob again, or when `has-blobs`, `blob-upload-url`, `upload-blob` or `finalize-blob` asks for it. Deleting a pool removes its references, so its blobs then go the same way.
+
+## Errors
+
+A refusal is an error with a `code`, given to the client as `error.code`:
+
+| Code | Means | HTTP (undreamedof.ai) |
+|---|---|---|
+| `invalid-argument` | the request is malformed: a missing id, a server-owned column, a write for another pool | 400 |
+| `unauthenticated` | no signed-in caller | 401 |
+| `permission-denied` | the caller may not read or write that scope | 403 |
+| `failed-precondition` | the request cannot apply as things stand: a commit over the limits, a missing pool at a `baseVersion` above 0, a deleted pool | 409 |
+| `not-found` | no such route | 404 |
+| anything else | the server failed; the client may retry | 500 |
+
+`asyncCommit` returns the four refusals as `{ status: "refused", code, reason }`; they call for different things. `permission-denied` cannot be saved, `unauthenticated` can once the user signs in, and the other two are a client bug. Any other error is thrown, and the commit is tried again later. A conflict is an answer, not an error.
+
+## Limits
+
+- **Per commit:** `maxOpsPerCommit` writes plus deletes, across both pools of a paired commit, and `maxBytesPerCommit` of payload. undreamedof.ai's server takes 6,000 operations and 16 MB, in one transaction. A larger commit is refused with `failed-precondition`. The client sizes its commits from `records-info` and does not send one it knows will be refused.
+- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`; 500 hashes for `has-blobs`.
+- **Blobs:** `maxBlobBytes` per blob (64 MB on strvct's server). A larger one is refused with `payload-too-large`.
+
+## Versioning
+
+- `protocolVersion` is a **major** number. Adding a field or a route does not change it. Removing one, or changing what one means, does.
+- A client refuses a server whose major version it does not know. Once `records-info` names an unknown version, every later call from that store throws, with `code: "unsupported-protocol-version"` and a message that names both versions. Reads sent before the answer arrives are not held back.
+- Optional parts are named in `features`, so a client knows what it may use without trying it.
+
+## Planned
+
+From Plans/Records Server:
+
+- **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.
+
+
+---
+
 <!-- Page: docs/Plans -->
 Source: /docs/Plans/
 
@@ -6026,6 +6220,8 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 
 ## Next
 
+- [Records Server](Records%20Server/index.html) — A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
+- [Navigation Feedback](Navigation%20Feedback/index.html) — Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
 - [Capabilities & Permissions](Capabilities%20%26%20Permissions/index.html)
 - [Naked Objects Issues](Naked%20Objects%20Issues/index.html)
 - [Browser Cleanup](Browser%20Cleanup/index.html)
@@ -6034,9 +6230,7 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Cleanup Notes](Cleanup%20Notes/index.html)
 - [Promise-Wrapped Slots](Promise-Wrapped%20Slots/index.html)
 - [Sv Companion View](Sv%20Companion%20View/index.html) — Framework side of the companion panel: any node can declare a companion, owned and laid out by the stack's detail view.
-- [Boot Loading View](Boot%20Loading%20View/index.html) — Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
 - [Summary Format Templates](Summary%20Format/index.html) — Status: phase 1 (template rendering) implemented 2026-08-06; phase 2 (structured editing UI) planned, not started.
-- [Calendar Views](Calendar%20Views/index.html) — Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
 
 ## Later
 
@@ -6044,9 +6238,7 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Tile Views](Tile%20Views/index.html)
 - [Accessibility Testing & Tuning](Accessibility%20Testing%20%26%20Tuning/index.html)
 - [Case Studies](Case%20Studies/index.html)
-- [Records Server](Records%20Server/index.html) — A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 - [Table Arrangement](Table%20Arrangement/index.html) — Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
-- [Navigation Feedback](Navigation%20Feedback/index.html) — Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
 
 ## Ideas & Directions
 
@@ -6056,6 +6248,8 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 
 ## Done or Closed
 
+- [Boot Loading View](Boot%20Loading%20View/index.html) — Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
+- [Calendar Views](Calendar%20Views/index.html) — Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
 - [Complete Protocols](Complete%20Protocols/index.html)
 - [Lazy Slots](Lazy%20Slots/index.html)
 - [Async Final Initialization](Async%20Final%20Initialization/index.html)
@@ -7114,12 +7308,13 @@ Errors are reported in several ways: `console.error()` with emoji prefixes, cont
 
 ### Hand-Kept Promises
 
-Most code that kept its own `fooPromise` for work several callers ask for at once moved to [shared promises](../../Programming%20Idioms/Async%20Patterns/index.html) (2026-11-15). Two copies are left in the framework:
+Done (2026-12-13). Code that kept its own `fooPromise` for work several callers ask for at once moved to [shared promises](../../Programming%20Idioms/Async%20Patterns/index.html) on 2026-11-15, and the last framework copies on 2026-12-13:
 
-- **`SvBlobPool`**: `activeReadsMap` / `activeWritesMap` are the one-at-a-time pattern keyed by hash. `inFlightPromiseNamed("read " + hash, …)` would do it, once it is checked that entries are forgotten on failure as they are now.
-- **`SvWaSound.fetchPromise`**: a load done once.
+- **`SvBlobPool`**: reads and stores by hash are `inFlightPromiseNamed` runs (the `activeReadsMap` / `activeWritesMap` slots are gone).
+- **`SvSyncableJsonGroup.asyncEnsureFetched`**: found in the same sweep. It kept its fetch in a raw ivar behind a check on a *stored* state, so a node saved mid-fetch reloaded as "fetching" and returned `undefined` forever. `TestSharedRunsBlobsAndFetches` covers both.
+- **`SvWaSound.fetchPromise`**, listed here before, is not this pattern: whoever produces the audio hands the sound a promise and settles it.
 
-Not candidates: a promise created empty and settled later by an event (`SvResource.loadDataPromise`, `SvWaContext.setupPromise`, `SvDatabase.setupPromise`, `SvRzSigServerConn.connectPromise`, the `completionPromise` slots).
+Not candidates: a promise created empty and settled later by an event (`SvResource.loadDataPromise`, `SvWaContext.setupPromise`, `SvDatabase.setupPromise`, `SvRzSigServerConn.connectPromise`, the `completionPromise` slots, `SvWaSound.fetchPromise`, `SvOpenAiTtsRequest`'s fetch promise).
 
 ### Theme Value Generation
 
@@ -8267,11 +8462,40 @@ Source: /docs/Plans/Meta%20Plan/
 
 The order to do the other plans in, why, and what should change in them first.
 
-**As of:** 2026-11-23. Every plan page opens with a status line; this page orders them. Steps 1 to 6 are built: 1 to 3 done, 4 (Capabilities & Permissions) and 5's first part (slot constraints) seen working in a browser on 2026-11-19, and 6 (Browser Cleanup) built in all four parts, its compaction coordinator released to production on 2026-11-22. On 2026-11-23 the plans were checked against the code: Browser Cleanup's composable breadcrumbs and auxiliary view had been built on 2026-06-12, as `SvBreadCrumbsView` and the companion, and the plan had not noticed. The steps below follow from that check; all four were built on 2026-11-23, and only a VoiceOver listen is left.
+**As of:** 2026-12-13. Every plan page opens with a status line; this page orders them. The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 5 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
 
 ## Next Steps
 
-Chosen 2026-11-23, in this order. The 2026-11-18 set (A to C) is [below](#done-the-2026-11-18-steps).
+Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-11-23-steps), and the 2026-11-18 set (A to C) [after it](#done-the-2026-11-18-steps).
+
+### 1. Records Server, steps 1 to 3 (done 2026-12-13)
+
+[Records Server](../Records%20Server/) is agreed and is the largest gap between what strvct claims and what someone else can use: the client syncs records through a protocol that only undreamedof.ai's server speaks, and nothing outside the app says what a correct server is. Its first three steps make that true without touching production storage:
+
+1. **The protocol page and `records-info`**: the protocol written down as it is, and a route that names its version and features.
+2. **The conformance suite**, ported from the app's `recordsContract.test.js` and proved against the app's backings before anything is built on it.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend**, with a headless strvct test that opens, commits and reads a pool through them.
+
+**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Step 5, blobs, followed. The server stores blobs as files by their hash, with the same routes as undreamedof.ai's server, so `SvFsClient` works against it unchanged, and blob GC runs from the references commits record. Step 6, the Spanner extraction, is what is left. It changes production storage and needs its own go.
+
+### 2. Navigation Feedback: measure first
+
+[Navigation Feedback](../Navigation%20Feedback/): a tap paints nothing until the next column is built, so a slow column looks like a dropped tap. The design is written; what is missing is a measurement of where the time goes, and the plan says the simplest fix is ruled out by deep navigation being synchronous. Measure the slow taps in the app first, then choose the fix. Every strvct app meets this.
+
+### 3. A VoiceOver listen (Steve)
+
+The navigation announcements and the breadcrumbs' `aria-current` (2026-11-23) are checked in Chromium but not heard. It needs a person with a screen reader, so it is listed here to stay visible; see [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/#navigation-announcement-mechanism).
+
+### Not next
+
+- **Calendar Views in the app**: the scheduler that uses the pickers is Dean's, in undreamedof.ai. A second calendar waits for an app that needs one.
+- **Table Arrangement**: the design is proposed with open questions, and its first use (a character's inventory) is the app's; take it up with that case.
+- **The Contacts case study** can run any time as a gap-finder; the Example App walkthrough (2026-12-10) covers some of the same ground.
+- As before: slot constraints where a wrong value is seen, promise-wrapped slots when a first user appears, the rest of compaction part D and the companion's hints when cases need them, and a review of compaction C and D whenever a reviewer is free.
+
+## Done: the 2026-11-23 steps
+
+All four were built on 2026-11-23, in this order.
 
 ### 1. Put back what the 2026-11-23 check found broken or stale — done (2026-11-23)
 
@@ -8300,11 +8524,11 @@ The first feature in [Accessibility Testing & Tuning](../Accessibility%20Testing
 
 What was planned: `setNodeTilesViewClass()` and the first grid. It waits on nothing (decided 2026-11-20), and the manual accessibility passes and the Photo Gallery case study wait on it. Its ARIA roles come with it.
 
-### Not next
+### What was "not next" then
 
-More slot constraints are declared where a wrong value is seen, not as a project (each is a decision about stored data). The two hand-kept promises in [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises) wait until their files are changed. Promise-wrapped slots wait for a first user. The rest of the compaction coordinator's part D, and the companion's missing hints, wait for a case that needs them. A review of compaction parts C and D, which shipped without one, is welcome whenever a reviewer is free; its questions are in [For the next pass](../Compaction%20Coordinator/#for-the-next-pass).
+More slot constraints are declared where a wrong value is seen, not as a project (each is a decision about stored data). The two hand-kept promises in [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises) waited until their files were changed (converted 2026-12-13). Promise-wrapped slots wait for a first user. The rest of the compaction coordinator's part D, and the companion's missing hints, wait for a case that needs them. A review of compaction parts C and D, which shipped without one, is welcome whenever a reviewer is free; its questions are in [For the next pass](../Compaction%20Coordinator/#for-the-next-pass).
 
-### Done: the 2026-11-18 steps
+## Done: the 2026-11-18 steps
 
 - **A. A browser pass over steps 2 to 5** (2026-11-19). Run against `just launch` and the deployed dev project, in Playwright specs that cost nothing to rerun: `hosted-table-invite-signup`, `meta-plan-step-a`, `editability-browser-pass` and `editability-views-browser-pass`. It found and fixed an empty catalog under `just launch` (since 2026-11-13) and Cmd+D duplicating into a read-only list; `TestEditabilityInViews` now also fails on a view method that changes a node's list without asking. It showed that a player cannot reach the catalog's nodes or a character's raw number fields by hand, so for players the view refusals and a field's error sentence are a second line behind the server's refusal and the patch preflight. **Still unseen:** a failed fetch from Cloud Storage rather than the local pool (needs a deployed project), and the narrated-sentence highlight during real narration.
 - **B. App names.** Carried forward as step 2 above.
@@ -8318,7 +8542,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Lazy Slots](../Lazy%20Slots/) | Shipped | Rewritten to describe what shipped; a few items remain. |
 | [Async Final Initialization](../Async%20Final%20Initialization/) | Closed | Its main case was solved by manifests and then lazy loading. |
 | [Naked Objects Issues](../Naked%20Objects%20Issues/) | Done | Every listed class moved; seen in a browser 2026-11-19. App class names were taken out of framework code (2026-11-18), and `TestUndefinedClassNames` keeps them out (2026-11-23). The prompt example is now neutral (2026-11-23). |
-| [Cleanup Notes](../Cleanup%20Notes/) | Opportunistic | The runtime-risk items are fixed; the rest are for when a file is being changed anyway, including the two hand-kept promises. |
+| [Cleanup Notes](../Cleanup%20Notes/) | Opportunistic | The runtime-risk items are fixed, and the hand-kept promises converted (2026-12-13); the rest are for when a file is being changed anyway. |
 | [Promise-Wrapped Slots](../Promise-Wrapped%20Slots/) | Core done, unused | One shared promise per value, retry after failure, recompute on a dependency change; no slot uses it yet. |
 | [Capabilities & Permissions](../Capabilities%20%26%20Permissions/) | Built, seen in a browser | Every view edit path asks the editability cascade; the server says who may write; a refused commit reloads and says so. Read, share and create hooks wait for a need. Not yet run on the Spanner backing. |
 | [JSON Schema](../JSON%20Schema/) | Slot constraints built | A slot's `minimum`, `maxLength`, `pattern` and the rest reach the schema, the field's error text, ARIA and a refused AI patch. The app declares its first few. Class-level keywords and type unions are left. |
@@ -8326,6 +8550,13 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Compaction Coordinator](../Compaction%20Coordinator/) | Released | Parts A to D in production 2026-11-22; C and D had no outside review. The rest of part D waits for cases. |
 | [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
+| [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
+| [Records Server](../Records%20Server/) | Steps 1 to 5 built 2026-12-13 | Step 6 (Spanner) needs its own go. |
+| [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
+| [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
+| [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
+| [Boot Loading View](../Boot%20Loading%20View/) | Shipped | In production; its deferred items stay deferred. |
+| [Summary Format](../Summary%20Format/) | Phase 1 shipped | Template rendering (2026-08-06); the structured editor is not started. |
 | [Case Studies](../Case%20Studies/) | Later | Contacts can run early. |
 | [Emergent Capabilities](../Emergent%20Capabilities/) | Ideas | Each candidate now points to the plan that takes it. |
 | [Async Navigation](../Async%20Navigation/), [Graph Database](../Graph%20Database/) | Directions | No work planned. |
@@ -8349,7 +8580,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 
 The rest of Cleanup Notes is for when a file is being changed anyway.
 
-**Shared promises (2026-11-15), which came out of this step.** Finishing the slot feature raised the question of the code that hand-kept a `fooPromise` for work several callers ask for at once. An audit of those copies found each had something wrong (a failure cached forever, a retry that never ran, a finished run clearing a newer one, an unhandled second rejection, work that carried on after being abandoned). `Object_sharedPromises.js` now gives every object three helpers (once, one at a time, fresh), and 23 hand-written copies in the framework and the app moved onto them. See [Async Patterns](../../Programming%20Idioms/Async%20Patterns/index.html). Two framework copies are left, listed in [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises).
+**Shared promises (2026-11-15), which came out of this step.** Finishing the slot feature raised the question of the code that hand-kept a `fooPromise` for work several callers ask for at once. An audit of those copies found each had something wrong (a failure cached forever, a retry that never ran, a finished run clearing a newer one, an unhandled second rejection, work that carried on after being abandoned). `Object_sharedPromises.js` now gives every object three helpers (once, one at a time, fresh), and 23 hand-written copies in the framework and the app moved onto them. See [Async Patterns](../../Programming%20Idioms/Async%20Patterns/index.html). The last two framework copies were converted on 2026-12-13 (`SvBlobPool`; `SvSyncableJsonGroup`, whose stored "fetching" state left a node saved mid-fetch never fetching); see [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises).
 
 ### 4. Capabilities & Permissions — built (2026-11-17), seen in a browser (2026-11-19)
 
@@ -8705,7 +8936,7 @@ Source: /docs/Plans/Records%20Server/
 
 A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
-**Status:** agreed 2026-12-01, not started. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 5 done 2026-12-13; step 6 (Spanner) is next, and needs its own go. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -8759,11 +8990,67 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 ## Steps
 
-1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server.
-2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it.
-3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes.
-4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch.
-5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`.
+1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server. **Done 2026-12-13.** The page is Persistence/Records Protocol. `records-info` answers `{ protocolVersion: 1, features: [], limits }` on undreamedof.ai's server (`records.js recordsInfo`, with a contract test), which keeps `records-limits` for older clients. `SvCloudRecordStore` asks `records-info` before its first commit, falls back to `records-limits` (read as version 1, no features) for an older server, and once a server names a major version it does not know, refuses every later call with `unsupported-protocol-version` (`TestRecordsServerInfo`). Writing it down found two stale things, both fixed: Cloud Object Pools still described staged commits (removed when the backing moved to Spanner), and a server comment still named a `"busy"` commit status.
+2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it. **Done 2026-12-13.** `server/records/conformance/recordsConformance.js` has 18 cases and no dependencies. It calls a server only through `callFunction(name, args)`, as the client does, and a harness supplies scope membership (`grant`, `makePublic`, `homeScopeOf`) and `reset`. It can run in plain Node (`runConformance`) or under a test framework (`conformanceCases`). undreamedof.ai runs it on both backings (`recordsConformance.test.js`), and both pass: Spanner on the emulator. To test the routes' real answers, the app's records routes now go through one table, `nodes/recordsApi.js`, which both the HTTP routes and the harness use; `recordsRoutes.test.js` covers the HTTP layer. The contract-test cases the suite now covers were removed from `recordsContract.test.js`, which keeps what the protocol does not cover: trusted reads, blob references, and deleting the pools of Nodes. A check with deliberately broken validation showed the suite catches it. Beyond the old contract test, it adds: every route refusing a caller who is not signed in, each server-owned column refused on its own, a commit exactly at the limit, `create.scopeId`, a public scope's listing, a paired commit naming one pool twice, and `records-delete-pool`.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes. **Done 2026-12-13.** In `server/records/` (README there):
+    - `core/RecordsService` holds the routes, the checks and the commit protocol.
+    - `storage/SqliteRecordsStorage` is on `node:sqlite`. node:sqlite is synchronous on one connection, so every call goes through one queue, and a transaction holds it from BEGIN to COMMIT.
+    - `auth/ScopeAuthorizer` keeps scope roles in the server's own tables, and a user owns their home scope.
+    - `auth/identities` has `DevIdentity` (one local user, loopback only) and `TokenIdentity` (bearer tokens).
+    - `http/RecordsHttpServer` serves `POST /records/<route>`, with CORS for listed origins.
+    - `run.js` is a dev server.
+
+    The client side is `SvRecordsHttpBackend`.
+
+    Two tests cover it. `TestRecordsServerConformance` runs the suite over HTTP through the backend: 18 of 18 pass. Breaking receipts and the conflict check made three cases fail. `TestRecordsServer` (16 checks):
+    - syncs a real object pool to a second device and back;
+    - reads just the change;
+    - lists the scope;
+    - checks that blob references are recorded;
+    - restarts the server on the same file;
+    - sends twelve concurrent creates of one pool: one commits, eleven conflict;
+    - checks the HTTP layer's refusals and CORS.
+
+    The planned split of the authorizer in two shows here. *Who the caller is* belongs to the HTTP layer (an identity). *What they may do* is the authorizer's business. So the JWT authorizer becomes a JWT identity over the same `ScopeAuthorizer`.
+4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch. **Done 2026-12-13.** The route is on the Records Protocol page.
+    - On the server, `core/InProcessNotifier` is told of each pool a commit moves, after the transaction commits. `RecordsService.openWatch` answers the watched pools' versions and relays later notices for the scopes the caller may read. `RecordsHttpServer` streams it.
+    - The stream is a POST read with `fetch`, not `EventSource`, because `EventSource` can only GET and cannot send a token. So the client reconnects itself.
+    - The stream's first event gives every watched pool's version, so a client that reconnects learns what it missed from that event and pulls only the pools that moved.
+    - On the client, there is `SvPoolVersionSource`, which an app can feed itself, with its delegate protocol, plus `SvPollingPoolVersionSource` and `SvWatchPoolVersionSource`. `SvRecordsHttpBackend.asyncWatch` reads the stream.
+    - Polling reads `records-roots`, 100 pools a call, rather than `records-changes` once per pool. The plan had named `records-changes`.
+
+    `TestRecordsWatch` (16 checks) covers:
+    - a commit told and pulled;
+    - a gap healed on connect;
+    - a pool told when it is created;
+    - refusals for another user's scope;
+    - the stream reopening for a new pool, and after the server restarts;
+    - a stopped watch leaving no listener behind;
+    - polling, and its backoff;
+    - a source fed by the app.
+
+    Turning off the notifier failed 4 checks. Turning off the read check failed 2. The test also found a bug: closing the server hung while a client watched, because an ended stream's socket stayed open as a keep-alive connection. Watch sockets are now destroyed on close.
+5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`. **Done 2026-12-13.** The routes are on the Records Protocol page (Blobs).
+    - **Routes:** the plan's "has, get and put by hash" became the routes undreamedof.ai's server already answers, with the same answers: `has-blobs`, `upload-blob`, `blob-upload-url` and `finalize-blob`. `SvFsClient` then works against either server unchanged.
+    - **Server:** `core/BlobService` holds the routes, the signed upload URLs and GC. `blobs/FileBlobStore` writes each file under its hash only after the bytes hash to it. A `blobs` table in the SQLite storage holds the size, type and GC mark.
+    - **Client:** `SvRecordsServerFsBackend` is the `SvFsBackend` for this server.
+    - **Reading needs only the hash,** as undreamedof.ai's storage rules already decide. So `GET <base>/blobs/<hash>` takes no token.
+    - **GC** is the app's two-phase sweep. `run.js` sweeps hourly.
+
+    `TestRecordsBlobs` (22 checks) covers:
+    - an image a document names goes up by the signed PUT and comes back on another device with no token;
+    - `has-blobs` and `upload-blob`;
+    - eight refusals;
+    - blobs surviving a restart;
+    - GC: marking, deleting after the grace period, unmarking, and a deleted pool's blobs.
+
+    Turning off the hash check failed 1 check, the signature check 2, and GC's reference check 4.
+
+    Two things came out of it:
+    - `TestRecordsWatch` still hung sometimes, now 3 runs in 10 under load. A watch that was still opening when the server began to close opened afterwards, and held the close open. It is now cut, and a 2-second backstop cuts whatever is left. Timed, the closes finish in under 400 ms without the backstop.
+    - Opening the home pool after the shared `SvBlobPool` was already open under another name emptied it, in the test's order. An app opens the home pool first, so it does not meet this. The cause is not found yet; it is recorded here to look at.
+
+    The conformance suite does not cover blobs: running it on undreamedof.ai's server would need the Storage emulator.
 6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
 
 ## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)
@@ -8776,8 +9063,12 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
 
 ## Design history
 
+
 - **2026-12-01, proposed** (Steve, Claude): prompted by the question whether strvct uses Spanner. It does not; undreamedof.ai's server does, behind the protocol. Agreed: a local backing first, Spanner second, a separate top-level server folder, a versioned protocol. Proposed here: version notices and a pull, a watch route over SSE, and a client-side source protocol that lets an app keep its own bus.
 - **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
+- **2026-12-13, step 1 built** (Claude): the protocol page and `records-info`. Reads sent before the info arrives are not held back by an unknown version; holding every read for it would add a round trip to every startup.
+- **2026-12-13, step 2 built** (Claude): the conformance suite, passing on both of undreamedof.ai's backings. Blob references stay out of it until step 5 makes blobs part of the protocol.
+- **2026-12-13, step 3 built** (Claude): the reference server on SQLite and the client's HTTP backend. Identity and authorization are split: an identity says who the caller is, and the authorizer says what they may do. Tombstones are never pruned yet, so `minDeltaVersion` stays 0.
 
 
 ---

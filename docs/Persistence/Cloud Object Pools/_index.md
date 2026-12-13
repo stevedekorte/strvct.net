@@ -175,15 +175,9 @@ Edits are saved locally first at the end of the event loop. Sending them to the 
 
 ---
 
-## Staged Commits (`SvStagedRecordCommit`)
+## Commit Size
 
-For commits exceeding transaction limits (`maxOpsPerCommit()` 450 operations or 4 MB of payload), `SvStagedRecordCommit` stages the write:
-
-1. **Begin:** Reserves the next pool version via a compare-and-set operation.
-2. **Batch Writes:** Pushes row updates in sequential batches.
-3. **Finalize:** Commits the root row, version, and request receipt in a final transaction.
-
-While a stage is open, the pool answers **busy** to other readers/writers, and `SvCloudRecordStore` retries automatically (`busyRetryDelays`). If a stage is abandoned mid-way, the next access to the pool rolls back incomplete batches from saved pre-images.
+A commit is one server transaction. The server names the largest it takes (`maxOpsPerCommit`, `maxBytesPerCommit`) in `records-info`, and a larger one is refused. undreamedof.ai's server takes 6,000 operations and 16 MB, enough for a campaign in one commit. The routes, shapes, errors and versioning are on the Records Protocol page.
 
 ---
 
@@ -209,9 +203,8 @@ A pointer across pool boundaries is stored as `{ "**": poolId }`, naming the tar
 |---|---|
 | `SvObjectPool` | Manages live objects for a document; handles `asyncCommitToCloud` & `cloudChanges`. |
 | `SvLocalRecordStore` | Manages local IndexedDB rows (`inSyncVersionOfPool`, `asyncImportOpenedPool`). |
-| `SvCloudRecordStore` | Manages cloud record reads, commits, staged commits, and scope root listings. |
+| `SvCloudRecordStore` | Manages cloud record reads, commits, and scope root listings, over the Records Protocol. |
 | `SvMemoryRecordStore` | Reference implementation of the record store protocol for headless tests. |
-| `SvStagedRecordCommit` | Drives multi-batch commits for large payload transactions. |
 | `SvRecordRow` | Defines the serialized row shape and column constraints. |
 | `SvCloudFolder` | Manages document collections via root `parentId` references and scope listings. |
 | `SvOrderKey` | Generates fractional sort keys for document order in collections. |

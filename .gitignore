@@ -119,3 +119,4 @@ test-results/
 
 # Credential values for colvmn jobs: never committed
 _credentials/*.secret.txt
+records.sqlite*
