@@ -58,12 +58,13 @@ Errors are reported in several ways: `console.error()` with emoji prefixes, cont
 
 ### Hand-Kept Promises
 
-Most code that kept its own `fooPromise` for work several callers ask for at once moved to [shared promises](../../Programming%20Idioms/Async%20Patterns/index.html) (2026-11-15). Two copies are left in the framework:
+Done (2026-12-13). Code that kept its own `fooPromise` for work several callers ask for at once moved to [shared promises](../../Programming%20Idioms/Async%20Patterns/index.html) on 2026-11-15, and the last framework copies on 2026-12-13:
 
-- **`SvBlobPool`**: `activeReadsMap` / `activeWritesMap` are the one-at-a-time pattern keyed by hash. `inFlightPromiseNamed("read " + hash, …)` would do it, once it is checked that entries are forgotten on failure as they are now.
-- **`SvWaSound.fetchPromise`**: a load done once.
+- **`SvBlobPool`**: reads and stores by hash are `inFlightPromiseNamed` runs (the `activeReadsMap` / `activeWritesMap` slots are gone).
+- **`SvSyncableJsonGroup.asyncEnsureFetched`**: found in the same sweep. It kept its fetch in a raw ivar behind a check on a *stored* state, so a node saved mid-fetch reloaded as "fetching" and returned `undefined` forever. `TestSharedRunsBlobsAndFetches` covers both.
+- **`SvWaSound.fetchPromise`**, listed here before, is not this pattern: whoever produces the audio hands the sound a promise and settles it.
 
-Not candidates: a promise created empty and settled later by an event (`SvResource.loadDataPromise`, `SvWaContext.setupPromise`, `SvDatabase.setupPromise`, `SvRzSigServerConn.connectPromise`, the `completionPromise` slots).
+Not candidates: a promise created empty and settled later by an event (`SvResource.loadDataPromise`, `SvWaContext.setupPromise`, `SvDatabase.setupPromise`, `SvRzSigServerConn.connectPromise`, the `completionPromise` slots, `SvWaSound.fetchPromise`, `SvOpenAiTtsRequest`'s fetch promise).
 
 ### Theme Value Generation
 
