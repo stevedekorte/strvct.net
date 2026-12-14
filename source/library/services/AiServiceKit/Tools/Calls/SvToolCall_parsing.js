@@ -39,7 +39,7 @@
 
                     repairShop.setJsonString(callString); // so we get the error on the original string?
 
-                    const errorString = repairShop.errorString();
+                    const errorString = repairShop.errorString() || "the tool call is not valid JSON, and it could not be repaired"; // errorString() may be null, which read as the error "null"
                     const error = new Error(errorString);
                     this.handleParseError(error);
                     return;

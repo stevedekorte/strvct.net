@@ -216,6 +216,7 @@ async function checkTimings () {
     check(conversation.sent.length === 1 && /<tool-call-results>/.test(content), "one results message goes out");
     check(/"callId": "call_2"/.test(content) && /"echo": "hi"/.test(content), "it carries the echo's result");
     check(!/call_1/.test(content), "…and not the silent beep's");
+    check(!/extraMessage/.test(content), "a success carries no extraMessage field");
     check(conversation.sent[0].isVisibleToUser() === false, "the results message is not shown to the user");
     check(kit.toolCalls().subnodes().length === 0 && kit.successfulToolCalls().subnodes().length === 2, "sent calls move to the successful list");
 }
@@ -243,6 +244,8 @@ async function checkFailures () {
     read(bad.kit, "{ \"toolName\": \"echo\", \"callId\": \"call_7\", \"parameters\": { \"text\": ");
     await finishReply(bad.kit);
     check(/call_7/.test(lastSent(bad.conversation)) && /"status": "failure"/.test(lastSent(bad.conversation)), "JSON that cannot be read is answered as a failure for its callId");
+    check(/Please fix the call string/.test(lastSent(bad.conversation)) && /echo_SvToolCall/.test(lastSent(bad.conversation)), "…telling the AI to fix it, with the tool's schema (its extraMessage)");
+    check(!/"error": "null"/.test(lastSent(bad.conversation)) && /not valid JSON/.test(lastSent(bad.conversation)), "…and its error says the JSON is not valid, not \"null\"");
 
     const wrong = newKit();
     read(wrong.kit, tag("echo", "call_1", { text: 5 }));
