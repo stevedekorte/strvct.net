@@ -149,7 +149,7 @@ function defineClasses () {
 const texts = (chat) => chat.subnodes().map(m => m.text()).join(",");
 
 async function openPool (store) {
-    const pool = SvGlobals.get("SvPersistentObjectPool").clone();
+    const pool = SvGlobals.get("SvPersistentObjectPool").newShared();
     pool.setName("TestTransactionBoundaries");
     pool.setRecordStore(store);
     await pool.promiseOpen();

@@ -93,7 +93,7 @@ async function main () {
 
     console.log("\nA pool's first commit creates it in the cloud");
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestRecordCloudSync");
     pool.setRecordStore(store);
     await pool.promiseOpen();

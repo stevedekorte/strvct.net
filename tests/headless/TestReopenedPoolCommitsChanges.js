@@ -124,7 +124,7 @@ async function main () {
 
     // the writing device: a document of twenty items, committed (v1)
     const writer = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestReopenedPoolCommitsChanges");
     pool.setRecordStore(writer);
     await pool.promiseOpen();

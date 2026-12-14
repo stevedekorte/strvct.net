@@ -147,7 +147,7 @@ async function main () {
     const cloud = SvCloudRecordStore.clone().setBackend(fakeBackendOver(cloudMemory, calls));
 
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestPoolProjection");
     pool.setRecordStore(store);
     await pool.promiseOpen();

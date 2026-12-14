@@ -128,7 +128,7 @@ async function main () {
     const SvLocalRecordStore = SvGlobals.get("SvLocalRecordStore");
 
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const home = SvGlobals.get("SvPersistentObjectPool").clone();
+    const home = SvGlobals.get("SvPersistentObjectPool").newShared();
     home.setName("TestNestedPassAnnounce");
     home.setRecordStore(store);
     await home.promiseOpen();

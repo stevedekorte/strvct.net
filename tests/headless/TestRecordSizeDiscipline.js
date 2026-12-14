@@ -121,7 +121,7 @@ async function main () {
 
     console.log("\nBlobString spill and reload");
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestRecordSizeDiscipline");
     pool.setRecordStore(store);
     await pool.promiseOpen();
@@ -149,7 +149,7 @@ async function main () {
     await pool.promiseClose(); // one process, one home pool: the blob store is locked by whoever holds it
     store.pools().clear();
     store.textBlobs().clear();
-    const pool2 = SvPersistentObjectPool.clone();
+    const pool2 = SvPersistentObjectPool.newShared();
     pool2.setName("TestRecordSizeDiscipline");
     pool2.setRecordStore(store);
     await pool2.promiseOpen();

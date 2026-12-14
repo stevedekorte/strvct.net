@@ -96,7 +96,7 @@ function cloudOver (baseUrl) {
 }
 
 async function newDevicePool (name) {
-    const pool = SvGlobals.get("SvPersistentObjectPool").clone();
+    const pool = SvGlobals.get("SvPersistentObjectPool").newShared();
     pool.setName(name);
     pool.setRecordStore(SvGlobals.get("SvLocalRecordStore").clone().useMemoryMap());
     await pool.promiseOpen();

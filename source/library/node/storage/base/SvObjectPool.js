@@ -390,7 +390,7 @@
         this.setLoadingPids(new Set());
         this.setLastSyncTime(null);
         this.setMarkedSet(null);
-        this.setBlobPool(SvBlobPool.clone());
+        this.setBlobPool(SvBlobPool.shared()); // a singleton: every pool in a store shares it, and the home pool opens it
         this.setNodeStoreDidOpenNote(this.newNoteNamed("nodeStoreDidOpen"));
         this.setIsDebugging(false);
         return this;
@@ -469,12 +469,20 @@
 
     /**
      * @description Opens the blob pool under this pool's blob database name.
+     * The blob pool is shared, so it may be open already: under this name it
+     * stays as it is; under another (a store opened before this one) it is
+     * closed and reopened here. Renaming it while open left it on the other
+     * store's database under this one's name.
      * @returns {Promise}
      * @category Blobs
      */
     async asyncOpenBlobPool () {
-        this.blobPool().setName(this.blobPoolName());
-        await this.blobPool().asyncOpen();
+        const blobPool = this.blobPool();
+        if (blobPool.isOpen() && blobPool.name() !== this.blobPoolName()) {
+            await blobPool.close();
+        }
+        blobPool.setName(this.blobPoolName());
+        await blobPool.asyncOpen();
     }
 
     /**

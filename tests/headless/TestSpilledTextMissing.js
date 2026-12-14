@@ -71,7 +71,7 @@ function bodyEntryOf (pool, obj) {
 
 async function openPool (store) {
     const SvPersistentObjectPool = SvGlobals.get("SvPersistentObjectPool");
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestSpilledTextMissing");
     pool.setRecordStore(store);
     await pool.promiseOpen();
