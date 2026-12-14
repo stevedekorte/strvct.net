@@ -139,7 +139,7 @@
     // and every blocking call has settled (sendCompletedToolCallResponses).
 
     async onToolCallAdded (toolCall) {
-        if (!this.shouldProcessToolCalls()) return;
+        if (!this.shouldProcessToolCalls() || toolCall.isCompleted()) return; // settled on arrival: a parse error, an unknown tool, a reused id
         if (toolCall.isOnStreamTool()) {
             // call immediately when seeing in content stream e.g. sfx, music, etc.
             await this.processToolCall(toolCall);
