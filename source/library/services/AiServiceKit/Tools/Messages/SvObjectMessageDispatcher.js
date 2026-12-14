@@ -155,7 +155,7 @@
             toolCall.setCallError(this.noTargetError(params.target));
             return;
         }
-        const refusal = this.methodRefusal(target, message.method) || this.argsRefusal(target, message, toolCall);
+        const refusal = this.methodRefusal(target, message.method) || this.argsRefusal(target, message);
         if (refusal) {
             toolCall.setCallError(refusal);
             return;
@@ -223,9 +223,9 @@
      * @returns {Error|null}
      * @category Refusals
      */
-    argsRefusal (target, message, toolCall) {
+    argsRefusal (target, message) {
         const args = (message.args === undefined) ? {} : message.args;
-        const schema = this.argsSchemaOf(target[message.method], toolCall);
+        const schema = this.argsSchemaOf(target[message.method]);
         const validator = new AjvValidator();
         validator.setJsonSchema(schema);
         if (validator.validate(args)) {
@@ -237,13 +237,32 @@
         return error;
     }
 
-    argsSchemaOf (method, toolCall) {
-        const refSet = new Set();
-        const schema = method.paramsSchema(refSet);
-        if (refSet.size > 0) {
-            schema.definitions = toolCall.definitionsForRefSet(refSet);
+    /**
+     * @description The JSON schema a message's args must fit: each declared
+     * parameter by its type. A parameter typed by a class must be an object;
+     * its inside is the method's to check, because a class's generated
+     * schema describes a stored object (it requires a jsonId) and an
+     * argument describes one by value (a layout to sketch, which the method
+     * clamps and reports on).
+     * @param {Function} method
+     * @returns {Object}
+     * @category Refusals
+     */
+    argsSchemaOf (method) {
+        const properties = {};
+        const params = method.parameters();
+        Object.keys(params).forEach((name) => {
+            properties[name] = this.argSchemaFor(params[name]);
+        });
+        return { type: "object", properties: properties };
+    }
+
+    argSchemaFor (param) {
+        const isJsonType = ["null", "array", "string", "object", "number", "integer", "boolean"].includes(param.type);
+        if (isJsonType) {
+            return { type: param.type, description: param.description };
         }
-        return schema;
+        return { type: "object", description: param.description + " (a " + param.type + ")" };
     }
 
     thrownError (target, methodName, error) {

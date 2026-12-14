@@ -445,11 +445,23 @@ function defineMessageTargets () {
 
     (class TestMsgChest extends SvJsonIdNode {
         initPrototype () {
-            const m = this.methodNamed("unlock");
-            m.setDescription("Unlocks the chest.");
-            m.addParameter("code", "integer", "The combination.");
-            m.setReturnTypes(["object"]);
-            m.setCallableBy(["ai"]);
+            {
+                const m = this.methodNamed("unlock");
+                m.setDescription("Unlocks the chest.");
+                m.addParameter("code", "integer", "The combination.");
+                m.setReturnTypes(["object"]);
+                m.setCallableBy(["ai"]);
+            }
+            {
+                const m = this.methodNamed("copyLook");
+                m.setDescription("Copies a door's look, described by value.");
+                m.addParameter("look", "TestMsgDoor", "The look to copy.");
+                m.setReturnTypes(["object"]);
+                m.setCallableBy(["ai"]);
+            }
+        }
+        copyLook (args) {
+            return { copied: args.look };
         }
         unlock (args) {
             return { unlocked: args.code === 42 };
@@ -542,6 +554,9 @@ async function checkMessageRefusals () {
     const badArgs = await sendOne("door1", "lock", { key: 7 });
     check(/invalid 'message.args'/.test(badArgs) && /must be string/.test(badArgs), "args that do not fit: says how");
     check(/The parameters of TestMsgDoor.lock/.test(badArgs), "…and carries the method's parameters' schema");
+
+    check(/"copied"/.test(await sendOne("chest1", "copyLook", { look: { color: "red" } })), "a class-typed arg is an object, described by value (no jsonId needed)");
+    check(/invalid 'message.args'/.test(await sendOne("chest1", "copyLook", { look: "red" })), "…and one that is not an object is refused");
 
     const thrown = await sendOne("door1", "slam");
     check(/TestMsgDoor 'door1' refused slam: the hinges are rusted/.test(thrown), "a method that throws: names the object and the method");

@@ -218,9 +218,9 @@
      */
     reportError (e) {
         try {
-            SvErrorReport.asyncSend(e, this.errorReportData(e)).catch(error => console.warn(this.logPrefix(), "tool error report failed:", error && error.message));
+            SvErrorReport.asyncSend(e, this.errorReportData(e)).catch(error => console.warn(this.logPrefix(), "tool error report failed:", error));
         } catch (error) {
-            console.warn(this.logPrefix(), "tool error report failed:", error && error.message);
+            console.warn(this.logPrefix(), "tool error report failed:", error);
         }
     }
 
