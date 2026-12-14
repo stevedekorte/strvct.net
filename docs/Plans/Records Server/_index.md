@@ -3,7 +3,7 @@ subtitle: A reference server for SvCloudRecordStore's protocol, so a strvct app 
 ---
 # Records Server
 
-**Status:** agreed 2026-12-01; steps 1 to 5 done 2026-12-13; step 6 (Spanner) is next, and needs its own go. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -118,7 +118,21 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
     - Opening the home pool after the shared `SvBlobPool` was already open under another name emptied it, in the test's order. An app opens the home pool first, so it does not meet this. The cause is not found yet; it is recorded here to look at.
 
     The conformance suite does not cover blobs: running it on undreamedof.ai's server would need the Storage emulator.
-6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
+6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go. **Done 2026-12-13**, on Steve's go.
+    - **strvct:** `storage/SpannerRecordsStorage` answers the core's storage calls on Spanner. Its tables, indexes and queries are the app's, unchanged, so production data needs no migration. It takes the database from its caller, so strvct gains no dependency. It also answers the unchecked reads the app's admin tools and blob GC use.
+    - **The core** gained one thing: the pool `putPool` writes says `isNew` when the commit creates it, so Spanner sets `created_at` once.
+    - **undreamedof.ai:** `recordsSpanner.js` is now the core over that storage. What stays in the app is what is the app's: the Firestore-scope authorizer, the database from its settings, deleting the pools of Nodes documents, and trusted rows in its stored shape, with Firestore `Timestamp`s. Every other module calls it as before. Deployed, the functions reach strvct's files through the copy their predeploy hook already makes (`vendor/`); `strvctRecordsServer.js` finds them. A deploy that skips the hook (`just fast-deploy`) uses the copy already there.
+    - **Behavior** is the same, with three small differences. A commit's payloads are now capped at 16 MB in total, which the core checks and the app's backing did not; the request limit stopped larger ones before. An expired receipt is no longer answered while it waits for Spanner's deletion policy. A request that is not a conflict or a retry now commits a transaction with nothing written, rather than rolling one back.
+    - **Tests**, on the Spanner emulator:
+        - the conformance suite passes on all three backings: 18 of 18 each;
+        - the app's contract tests pass on both of its backings: trusted reads, blob references, and deleting the pools of Nodes;
+        - all 87 of the app's records tests pass.
+    - **Checks:**
+        - Breaking the receipt lookup failed 2 cases, and keeping old blob references failed 1.
+        - Ordering children by id failed none. The suite's children case had each order key sort the same way as its id. It now uses keys that sort differently from the ids, and the break fails it.
+        - Checked directly: `created_at` is set on create and kept on update.
+
+    Left as they were: the app's Firestore backing, which is for the emulators only, and a Spanner notifier (change streams). The app tells clients of commits over its own bus.
 
 ## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)
 

@@ -5,7 +5,7 @@ subtitle: The routes a records server answers, so SvCloudRecordStore can sync ob
 
 `SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
 
-**Version 1.** Two servers answer it: undreamedof.ai's (Firebase Functions over Cloud Spanner), and strvct's reference server, `server/records` (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
+**Version 1.** Two servers answer it, both on the core in strvct's `server/records`: undreamedof.ai's (Firebase Functions, on that core's Spanner storage), and strvct's reference server (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
 
 ## Transport
 
