@@ -408,24 +408,6 @@ Function.prototype.asJsonSchema = function (refSet = new Set()) {
     };
 };
 
-Function.prototype.asToolMetadata = function (refSet = new Set()) {
-    // This returns the full tool metadata including non-schema properties
-    const name = this.assistantToolName();
-    const description = this.description();
-    const paramsSchema = this.paramsSchema(refSet);
-
-    return {
-        "$id": name,
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "toolName": name,
-        "description": description,
-        "parameters": paramsSchema,
-        "returns": this.returnsJsonSchema(refSet),
-        "isSilentSuccess": this.isSilentSuccess(),
-        "isSilentError": this.isSilentError()
-    };
-};
-
 Function.prototype.paramsSchema = function (refSet) {
     assert(Type.isSet(refSet), "refSet is required");
     const parameters = this.parameters();
@@ -466,25 +448,32 @@ Function.prototype.paramsSchema = function (refSet) {
     return paramsSchema;
 };
 
-Function.prototype.toolSpecPrompt = function () {
-    const json = this.asJsonSchema();
-    return JSON.stringify(json, null, 2);
-};
-
-// isToolable
+// --- AI tools ---
+// A method becomes a tool the AI may call with setIsToolable(true) and is
+// described with setDescription / addParameter / setReturnTypes above. Its
+// options, and what each is when not set:
+//
+//   setToolTiming("stream" | "completion")  "completion": run once the reply is
+//                                           complete; "stream" runs as soon as
+//                                           the call is read (sounds, music)
+//   setIsBlockingTool(bool)                 true: results, and the player's next
+//                                           turn, wait for it to settle
+//   setIsExternallyCompletedTool(bool)      false: a blocking call still
+//                                           "calling" after 60s is timed out;
+//                                           true for calls a person settles
+//   setIsSilentSuccess(bool)                true: a success sends the AI nothing
+//   setIsSilentError(bool)                  false: an error is sent to the AI
+//   setResultRetentionPolicy(string)        "keep" (above)
+//   setResultReminderMethodName(string)     none (above)
 
 Function.prototype.setIsToolable = function (aBool) {
     assert(Type.isBoolean(aBool));
     this.setMetaProperty("isToolable", aBool);
-    if (this.toolTiming() === null) {
-        // set a default
-        this.setToolTiming("on completion");
-    }
     return this;
 };
 
 Function.prototype.isToolable = function () {
-    return this.getMetaProperty("isToolable") == true;
+    return this.getMetaProperty("isToolable") === true;
 };
 
 // Is Blocking Tool - if true, the SvAssistantToolKit will wait for all blocking tool calls to complete before responding to the AI
@@ -500,7 +489,7 @@ Function.prototype.isBlockingTool = function () {
 };
 
 // Externally Completed Tool - if true, the tool call is settled by an external/user
-// action (e.g. rollRequest waits for the user to roll the dice) rather than by the
+// action (e.g. a request that waits for the user to roll dice) rather than by the
 // tool method itself. Such a call may legitimately sit in the "calling" state for an
 // unbounded time, so SvToolCall's stuck-call watchdog must NOT auto-error it.
 // Defaults to false (the tool is expected to settle itself promptly).
@@ -515,60 +504,29 @@ Function.prototype.isExternallyCompletedTool = function () {
     return this.getMetaProperty("isExternallyCompletedTool") === true;
 };
 
-// Tool Call Timing - when to make the tool call (on stream, on completion, on narration)
+// Tool timing - when a call runs: "completion" (the default) once the reply
+// that made it is complete, or "stream" as soon as the call is read from the
+// streaming reply. (setCallsOnStreamTool / setCallsOnCompletionTool and an
+// unbuilt "on narration" timing were replaced by this, 2026-12-14: the old
+// setters ignored their argument, so setCallsOnStreamTool(false) set stream.)
 
 Function.prototype.setToolTiming = function (timing) {
-    const validTimings = ["on stream", "on completion", "on narration"];
-    assert(validTimings.includes(timing), "Invalid timing: " + timing);
+    assert(["stream", "completion"].includes(timing), "tool timing must be \"stream\" or \"completion\", not " + JSON.stringify(timing));
     this.setMetaProperty("toolTiming", timing);
     return this;
 };
 
 Function.prototype.toolTiming = function () {
-    const value = this.getMetaProperty("toolTiming");
-    if (value) {
-        return value;
-    }
-    return "on completion";
-};
-
-// on completion
-
-Function.prototype.setCallsOnCompletionTool = function (aBool) {
-    assert(Type.isBoolean(aBool));
-    this.setToolTiming("on completion");
-    return this;
-};
-
-Function.prototype.callsOnCompletionTool = function () {
-    const notOnCompletion = this.toolTiming() !== "on completion";
-    return !notOnCompletion;
-};
-
-// on stream
-
-Function.prototype.setCallsOnStreamTool = function (aBool) {
-    assert(Type.isBoolean(aBool));
-    this.setToolTiming("on stream");
-    return this;
+    return this.getMetaProperty("toolTiming") || "completion";
 };
 
 Function.prototype.callsOnStreamTool = function () {
-    return this.toolTiming() === "on stream";
+    return this.toolTiming() === "stream";
 };
 
-// on narration
-
-Function.prototype.setCallsOnNarrationTool = function (aBool) {
-    assert(Type.isBoolean(aBool));
-    this.setToolTiming("on narration");
-    return this;
+Function.prototype.callsOnCompletionTool = function () {
+    return this.toolTiming() === "completion";
 };
-
-Function.prototype.callsOnNarrationTool = function () {
-    return this.toolTiming() == "on narration";
-};
-
 
 // --- Object-message primitive metadata ---
 // Describes how a method may be invoked as a typed object-message

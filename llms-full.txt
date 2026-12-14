@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-13 · 370830b6
+Site build: STRVCT · 2026-12-14 · 0aff945e
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -11775,13 +11775,13 @@ Authentication is resolved via `apiKeyOrUserAuthToken()`:
 
 - `modelName`: Standard provider model identifier string.
 - `inputTokenLimit` / `outputTokenLimit`: Context window limits.
-- Capability Flags: `supportsTemperature`, `supportsTopP`, `supportsImageGeneration`, `supportsVideoGeneration`, `supportsTools`.
+- Capability flags: `supportsTemperature`, `supportsTopP`.
 
-The global `Services` node provides global helper methods to query models across all registered providers:
+The global `SvServices` node provides helper methods to query models across all registered providers:
 
 ```javascript
-const models = Services.shared().aiServices().chatModels();
-const model  = Services.shared().aiServices().chatModelWithName("claude-3-5-sonnet");
+const models = SvServices.shared().chatModels();
+const model  = SvServices.shared().chatModelWithName("claude-3-5-sonnet");
 ```
 
 ---
@@ -11817,7 +11817,7 @@ Structured tool calling is coordinated by `SvAssistantToolKit`:
   <!-- Row 1: 2 Boxes (w: 240, h: 50) -->
   <rect class="box" x="140" y="20" width="240" height="50"/>
   <text x="155" y="38" class="b">AI Response Stream</text>
-  <text x="155" y="56" class="dim">&lt;tool-call name="rollDice"&gt;</text>
+  <text x="155" y="56" class="dim">&lt;tool-call&gt; { "toolName": … }</text>
 
   <line class="flow" x1="380" y1="45" x2="440" y2="45" marker-end="url(#atk)"/>
 
@@ -11842,21 +11842,59 @@ Structured tool calling is coordinated by `SvAssistantToolKit`:
   <text x="455" y="138" class="dim">Mutates live domain nodes</text>
 </svg>
 
-### 1. Tool Registration
-Methods on model nodes are marked as toolable during slot setup:
+### 1. Declaring a tool
+
+A method on a node becomes a tool with `setIsToolable(true)`, described on the method itself (`Function_ideal.js`):
 
 ```javascript
-const tool = this.methodNamed("rollDice");
-tool.setDescription("Roll dice for a combat check");
-tool.addParameter("notation", "String", "Standard dice notation like 2d6+3");
-tool.setIsToolable(true);
+initPrototypeToolSlots () {
+    const tool = this.methodNamed("rollRequest");
+    tool.setDescription("Asks the player to roll dice for a check.");
+    tool.addParameter("notation", "string", "Dice notation, like 2d6+3");
+    tool.setReturnTypes(["object"]);
+    tool.setIsToolable(true);
+    tool.setIsSilentSuccess(false); // send the result back to the AI
+}
 ```
 
-### 2. Execution Timing Phases
-Tools execute at specific points in the response lifecycle:
-- **Streaming Phase (`onStreamData`):** Executes in real time while tokens arrive (e.g., playing a sound effect or triggering a UI animation).
-- **Completion Phase (`onRequestComplete`):** Executes after the full response is validated (e.g., applying state mutations to domain nodes).
-- **Narration Phase (`onPlayback`):** Executes synchronized with Text-To-Speech (TTS) voice audio playback.
+A parameter's type is a JSON Schema primitive (`"string"`, `"number"`, `"integer"`, `"boolean"`, `"object"`, `"array"`, `"null"`) or the name of a class, whose JSON schema is referenced. `addParameterWithNameAndDict` takes a raw schema. The owner registers its tools with its conversation's toolkit: `toolDefinitions().addToolsForInstance(this)`.
+
+The options, and what each is when not set:
+
+| Option | Default |
+|---|---|
+| `setToolTiming("stream" \| "completion")` | `"completion"`: runs once the reply is complete. `"stream"` runs as soon as the call is read (sounds, music). |
+| `setIsBlockingTool(bool)` | `true`: results, and the user's next turn, wait for it to settle. |
+| `setIsExternallyCompletedTool(bool)` | `false`: a blocking call still running after 60 seconds is timed out. `true` for calls a person settles (a dice roll). |
+| `setIsSilentSuccess(bool)` | `true`: a success sends the AI nothing. |
+| `setIsSilentError(bool)` | `false`: an error is sent to the AI. |
+| `setResultRetentionPolicy(string)` | `"keep"`. `"recent-responses:N"` strips the result from the history after N replies; `"outcome-only"` never sends the payload. |
+| `setResultReminderMethodName(name)` | None. Names a method whose non-empty answer rides back with a success as a reminder. |
+
+### 2. A call, from the reply to the result
+
+The model writes a call in its reply as a `<tool-call>` tag holding JSON:
+
+```
+<tool-call>
+{ "toolName": "rollRequest", "callId": "call_1", "parameters": { "notation": "1d20+5" } }
+</tool-call>
+```
+
+`SvAiParsedResponseMessage` finds the tag as the reply streams and hands it to the toolkit, which makes an `SvToolCall`. The call's JSON is repaired if it can be, then checked against the tool's schema. The method is called with the `SvToolCall`, and it settles the call with `setCallResult(json)` or `setCallError(error)`, now or later. A synchronous method runs inside its node's pool transaction when `SvTransactionContext.toolCallsUseTransactions()` is on, so a throw rolls back what it changed.
+
+When the reply is complete and no blocking call is still running, the results that are not silent go back to the AI together, as one invisible user message, `<tool-call-results>`, which asks for the next reply. Runtime event reports (errors with no call to own them, changes the user made) ride in the same message.
+
+Two guards stop loops. A result over the conversation's `maxToolResultChars()` (64,000 characters by default) fails its call and tells the AI to ask for less. A failure sent back three times in a row is sent with a note not to retry, and not sent a fourth time.
+
+### 3. What the toolkit asks of its conversation
+
+`SvToolKitConversationProtocol`, which `SvConversation` conforms to with defaults:
+
+- `shouldProcessToolCalls()`: false for a mirror of a conversation run elsewhere (a multiplayer guest), so its calls never run twice.
+- `onToolCallGateSettled(didSendMessage)`: the send gate finished a pass; the only signal that silent tool work is done.
+- `toolResultsNote()`: a note added to every results message, or null.
+- `maxToolResultChars()`: the result size limit above.
 
 ---
 

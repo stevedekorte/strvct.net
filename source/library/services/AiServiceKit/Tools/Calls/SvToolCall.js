@@ -298,10 +298,6 @@ Example Tool call format:
         */
     }
 
-    doesWaitForMessageCompletion () {
-        return this.toolDefinition().doesWaitForMessageCompletion();
-    }
-
     toolDefinitionForToolName (toolName) {
         const toolCalls = this.toolCalls();
         if (!toolCalls) {
@@ -605,14 +601,6 @@ Example Tool call format:
 
     isOnStreamTool () {
         return this.toolDefinition().toolMethod().callsOnStreamTool();
-    }
-
-    isOnCompletionTool () {
-        return this.toolDefinition().toolMethod().callsOnCompletionTool();
-    }
-
-    isOnNarrationTool () {
-        return this.toolDefinition().toolMethod().callsOnNarrationTool();
     }
 
     isBlockingTool () {
@@ -1038,43 +1026,6 @@ Example Tool call format:
             msg += " " + hint.charAt(0).toUpperCase() + hint.slice(1) + (hint.endsWith(".") ? "" : ".");
         }
         return msg;
-    }
-
-    // --- Extract callId from invalid JSON ---
-
-    extractCallIdFromInvalidJson (invalidJsonString) {
-        try {
-            // Try to repair the JSON
-            const repairedJson = jsonRepair(invalidJsonString);
-            // Parse the repaired JSON
-            const parsedJson = JSON.parse(repairedJson);
-            // Return the callId if it exists
-            return parsedJson.callId; // TODO: handle the case where callId is not a string
-        } catch (error) {
-            console.error("Failed to repair JSON:", error);
-            // Fall back to regex approach if repair fails
-            return this.extractCallIdWithRegex(invalidJsonString);
-        }
-    }
-
-    extractCallIdWithRegex (invalidJsonString) {
-        // This regex looks for "callId": followed by a string or number value
-        const callIdRegex = /"callId"\s*:\s*(?:"([^"]*)"|([\d]+))/;
-        const match = invalidJsonString.match(callIdRegex);
-
-        if (match) {
-            // Return either the string value (match[1]) or the numeric value (match[2])
-            return match[1] || match[2];
-        }
-
-        return null; // No callId found
-    }
-
-    shutdown () {
-        // TODO: send shutdown messages to active/open subtasks?
-        this.setStatus("completed");
-        this.setToolResult("aborted by call to SvToolCall.shutdown()");
-        return this;
     }
 
 }.initThisClass());

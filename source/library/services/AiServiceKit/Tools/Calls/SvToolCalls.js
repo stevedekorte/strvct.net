@@ -42,13 +42,6 @@
         this.setNoteIconName(null);
     }
 
-    howToMakeToolCallsPrompt () {
-    // TODO: make tag name configurable
-
-        // load HowToMakeToolCallsPrompt.txt;
-        throw new Error("Not implemented");
-    }
-
     assertHasAssistantToolKit () {
         const assistantToolKit = this.assistantToolKit();
         if (!assistantToolKit) {
@@ -308,14 +301,6 @@
 
     queuedCalls () {
         return this.subnodes().filter((toolCall) => toolCall.isQueued());
-    }
-
-    queuedOnCompletionCalls () {
-        return this.onCompletionCalls().filter((toolCall) => toolCall.isQueued());
-    }
-
-    onCompletionCalls () {
-        return this.subnodes().filter((toolCall) => toolCall.isOnCompletionTool());
     }
 
     removeCalls (subnodes) {

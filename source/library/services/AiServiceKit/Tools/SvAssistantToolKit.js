@@ -76,10 +76,10 @@
         }
 
         {
-            // loop-guard state: coalesceKey -> consecutive drains that included it.
-            // Session-local diagnostics, not persisted.
-            const slot = this.newSlot("runtimeEventGuardCounts", null);
-            slot.setSlotType("Map");
+            // runtime-event loop guard: a report's coalesceKey, counted per
+            // drain that included it. Session-local, not stored.
+            const slot = this.newSlot("runtimeEventGuard", null);
+            slot.setSlotType("SvRepeatGuard");
             slot.setAllowsNullValue(true);
             slot.setShouldStoreSlot(false);
             slot.setIsSubnodeField(false);
@@ -88,10 +88,10 @@
         }
 
         {
-            // tool-error loop guard: "toolName: error" -> consecutive results
-            // sends that carried that failure. Session-local, not persisted.
-            const slot = this.newSlot("toolErrorGuardCounts", null);
-            slot.setSlotType("Map");
+            // tool-error loop guard: "toolName: error", counted per results
+            // send that carried that failure. Session-local, not stored.
+            const slot = this.newSlot("toolErrorGuard", null);
+            slot.setSlotType("SvRepeatGuard");
             slot.setAllowsNullValue(true);
             slot.setShouldStoreSlot(false);
             slot.setIsSubnodeField(false);
@@ -121,8 +121,8 @@
         this.failedToolCalls().setTitle("Failed Tool Call Errors");
         this.successfulToolCalls().setTitle("Successful Tool Calls");
         this.runtimeEventReports().setAssistantToolKit(this);
-        this.setRuntimeEventGuardCounts(new Map());
-        this.setToolErrorGuardCounts(new Map());
+        this.setRuntimeEventGuard(SvRepeatGuard.clone().setLimit(this.maxConsecutiveRuntimeEventSends()));
+        this.setToolErrorGuard(SvRepeatGuard.clone().setLimit(this.maxConsecutiveToolErrorSends()));
     }
 
     handleToolCallTagFromMessage (innerTagString, aMessage) {
@@ -133,51 +133,14 @@
         this.toolCalls().handleOrphanedToolCallTagFromMessage(innerTagString, aMessage, contextTagName);
     }
 
-    formatsPrompt () {
-        return `### Formats
-
-The following formats will be used for tool calls and responses:
-- JSON format: RFC 8259
-- JSON schema format: RFC 8927 for core concepts, RFC 8928 for validation rules, RFC 8926 for relative JSON Pointer syntax.
-- JSON patch format: RFC 6902`;
-    }
-
-    fullToolCallPrompt () { // is this used?
-        const prompt = [
-            "## Tool Call Details",
-            this.formatsPrompt(),
-            this.toolCalls().howToMakeToolCallsPrompt(),
-            this.toolDefinitions().toolSpecPrompt()
-        ].join("\n\n");
-
-        return prompt;
-    }
-
-    formalToolSpecificationsPrompt () { // is this used?
-        return this.toolDefinitions().toolSpecPrompt();
-    }
-
-    toolTypesJson () { // is this used?
-        return this.toolDefinitions().toolTypesJson();
-    }
-
-    /*
-       Notes:
-       Tool call times:
-       - while the assistant message is streaming (callsOnStreamTool = true)
-       - after the assistant message is complete (callsOnCompletionTool = true)
-       - while the assistant message is being voice narrated (callsOnNarrationTool = true)
-
-       All tool call results are sent to the assistant *after* the assistant message is complete,
-       and the tool call is complete.
-
-       So, when a tool call is added, we need to
-  */
-
+    // A call runs when it is read from the streaming reply (tool timing
+    // "stream": sounds, music) or once the reply is complete ("completion",
+    // the default). Results go to the AI only after the reply is complete
+    // and every blocking call has settled (sendCompletedToolCallResponses).
 
     async onToolCallAdded (toolCall) {
-        if (!this._shouldProcessToolCalls()) return;
-        if (toolCall.isOnStreamTool()) { //SvToolDefinition.callsOnStreamTool
+        if (!this.shouldProcessToolCalls()) return;
+        if (toolCall.isOnStreamTool()) {
             // call immediately when seeing in content stream e.g. sfx, music, etc.
             await this.processToolCall(toolCall);
         }
@@ -185,7 +148,7 @@ The following formats will be used for tool calls and responses:
 
     onMessageComplete (aMsg) {
         //console.log(this.logPrefix(), ".onMessageComplete('" + aMsg.messageId() + "')");
-        if (!this._shouldProcessToolCalls()) return;
+        if (!this.shouldProcessToolCalls()) return;
         if (aMsg.isResponse()) {
             // Ai just completed a message, so we can process the tool calls that were queued for this (or any remaining previous) messages
             this.processQueuedToolCalls();
@@ -193,23 +156,21 @@ The following formats will be used for tool calls and responses:
     }
 
     onToolCallComplete (/*toolCall*/) {
-        if (!this._shouldProcessToolCalls()) return;
+        if (!this.shouldProcessToolCalls()) return;
         this.scheduleMethod("sendCompletedToolCallResponses", 0);
     }
 
     /**
-     * Cooperative gate: defers to the parent conversation's
-     * `shouldProcessToolCalls()` method (default true on
-     * SvConversation). App subclasses can return false to suppress
-     * all local tool-call execution — useful for multiplayer
-     * client/mirror conversations where running the host's tool
-     * calls locally would fork the AI session into the client.
+     * @description Whether tool calls run here: the conversation's answer
+     * (SvToolKitConversationProtocol), true with no conversation. A mirror
+     * of a conversation run elsewhere answers false, so running the other
+     * side's calls cannot fork the AI session.
+     * @returns {Boolean}
+     * @category Gating
      */
-    _shouldProcessToolCalls () {
-        const conv = this.conversation && this.conversation();
-        if (!conv) return true;
-        if (typeof conv.shouldProcessToolCalls !== "function") return true;
-        return !!conv.shouldProcessToolCalls();
+    shouldProcessToolCalls () {
+        const conv = this.conversation();
+        return conv ? conv.shouldProcessToolCalls() : true;
     }
 
     blockingCalls () {
@@ -242,10 +203,8 @@ The following formats will be used for tool calls and responses:
             return null;
         }
         const parts = calls.map(c => {
-            const name = (typeof c.toolName === "function" && c.toolName()) ? c.toolName() : "tool";
-            const status = (typeof c.status === "function") ? c.status() : "?";
-            const id = (typeof c.callId === "function" && c.callId()) ? c.callId() : null;
-            return name + (id ? " (" + id + ")" : "") + " [" + status + "]";
+            const id = c.callId();
+            return (c.toolName() || "tool") + (id ? " (" + id + ")" : "") + " [" + c.status() + "]";
         });
         return parts.join(", ");
     }
@@ -279,9 +238,7 @@ The following formats will be used for tool calls and responses:
             return;
         }
 
-        if (!toolCall.isOnNarrationTool()) { // TODO: handling this in a more general way
-            await toolCall.makeCall();
-        }
+        await toolCall.makeCall();
     }
 
     completedCallsRequiringResponse () {
@@ -328,7 +285,7 @@ The following formats will be used for tool calls and responses:
      * @category Runtime Events
      */
     addRuntimeEventReport (report) {
-        if (!this._shouldProcessToolCalls()) {
+        if (!this.shouldProcessToolCalls()) {
             return null;
         }
 
@@ -344,9 +301,8 @@ The following formats will be used for tool calls and responses:
         // same event recurs). After N consecutive drains containing the same
         // coalesceKey, stop reporting instead of spinning.
         const key = report.coalesceKey();
-        const consecutiveSends = this.runtimeEventGuardCounts().get(key) || 0;
-        if (consecutiveSends >= this.maxConsecutiveRuntimeEventSends()) {
-            console.error(this.logPrefix(), "runtime event report suppressed after " + consecutiveSends + " consecutive sends (likely a report/response loop): " + key);
+        if (this.runtimeEventGuard().isAtLimit(key)) {
+            console.error(this.logPrefix(), "runtime event report suppressed after " + this.runtimeEventGuard().countOf(key) + " consecutive sends (likely a report/response loop): " + key);
             return null;
         }
 
@@ -374,19 +330,6 @@ The following formats will be used for tool calls and responses:
         return this.addRuntimeEventReport(report);
     }
 
-    updateRuntimeEventGuard (drainedReports) {
-        const counts = this.runtimeEventGuardCounts();
-        const sentKeys = new Set(drainedReports.map(r => r.coalesceKey()));
-        Array.from(counts.keys()).forEach((key) => {
-            if (!sentKeys.has(key)) {
-                counts.delete(key); // streak broken — a send went out without this event recurring
-            }
-        });
-        sentKeys.forEach((key) => {
-            counts.set(key, (counts.get(key) || 0) + 1);
-        });
-    }
-
     /**
      * @description Empties the queue into `<runtime-event>` blocks for a
      * message about to go out, and counts the send for the loop guard.
@@ -396,7 +339,7 @@ The following formats will be used for tool calls and responses:
     drainRuntimeEventBlocks () {
         const drainedReports = this.runtimeEventReports().pendingReports();
         this.runtimeEventReports().removeReports(drainedReports);
-        this.updateRuntimeEventGuard(drainedReports);
+        this.runtimeEventGuard().recordSend(drainedReports.map(r => r.coalesceKey()));
         return drainedReports.map(r => r.composeRuntimeEventBlock());
     }
 
@@ -410,7 +353,7 @@ The following formats will be used for tool calls and responses:
      * @category Runtime Events
      */
     sendRuntimeEventReportsWithUserTurn () {
-        if (!this._shouldProcessToolCalls() || this.runtimeEventReports().pendingReports().length === 0) {
+        if (!this.shouldProcessToolCalls() || this.runtimeEventReports().pendingReports().length === 0) {
             return false;
         }
         this.newCallResponseMessage("Runtime Events", this.drainRuntimeEventBlocks().join("\n\n"));
@@ -460,8 +403,7 @@ The following formats will be used for tool calls and responses:
      * @category Tool Error Guard
      */
     isToolErrorLoop (calls) {
-        const counts = this.toolErrorGuardCounts();
-        return calls.length > 0 && calls.every(call => call.hasError() && (counts.get(this.toolErrorKey(call)) || 0) >= this.maxConsecutiveToolErrorSends());
+        return calls.length > 0 && calls.every(call => call.hasError() && this.toolErrorGuard().isAtLimit(this.toolErrorKey(call)));
     }
 
     /**
@@ -479,21 +421,8 @@ The following formats will be used for tool calls and responses:
         }
         const keys = this.toolErrorKeysOf(calls);
         console.error(this.logPrefix(), "tool-call results not sent: the same failure " + this.maxConsecutiveToolErrorSends() + " times in a row (likely a retry loop): " + Array.from(keys).join(" | "));
-        keys.forEach(key => this.toolErrorGuardCounts().delete(key));
+        this.toolErrorGuard().forget(keys);
         return [];
-    }
-
-    /**
-     * @description Counts a results send: failures in it extend their
-     * streaks, every other streak is broken.
-     * @param {Array<SvToolCall>} sentCalls
-     * @category Tool Error Guard
-     */
-    updateToolErrorGuard (sentCalls) {
-        const counts = this.toolErrorGuardCounts();
-        const sentKeys = this.toolErrorKeysOf(sentCalls);
-        Array.from(counts.keys()).filter(key => !sentKeys.has(key)).forEach(key => counts.delete(key));
-        sentKeys.forEach(key => counts.set(key, (counts.get(key) || 0) + 1));
     }
 
     /**
@@ -505,7 +434,7 @@ The following formats will be used for tool calls and responses:
      */
     toolErrorLoopNote (sentCalls) {
         const max = this.maxConsecutiveToolErrorSends();
-        const repeated = Array.from(this.toolErrorKeysOf(sentCalls)).filter(key => this.toolErrorGuardCounts().get(key) >= max);
+        const repeated = Array.from(this.toolErrorKeysOf(sentCalls)).filter(key => this.toolErrorGuard().isAtLimit(key));
         if (repeated.length === 0) {
             return null;
         }
@@ -534,7 +463,7 @@ The following formats will be used for tool calls and responses:
         if (willSendMessage) {
             const parts = [];
             if (callsNeedingResponse.length > 0) {
-                this.updateToolErrorGuard(callsNeedingResponse);
+                this.toolErrorGuard().recordSend(this.toolErrorKeysOf(callsNeedingResponse));
                 parts.push(this.composeResponseForToolCalls(completedCalls, this.toolErrorLoopNote(callsNeedingResponse)));
             }
             parts.push(...this.drainRuntimeEventBlocks());
@@ -568,7 +497,7 @@ The following formats will be used for tool calls and responses:
      */
     notifyConversationOfSettledGate (didSendMessage) {
         const conv = this.conversation();
-        if (!conv || typeof conv.onToolCallGateSettled !== "function") {
+        if (!conv) {
             return;
         }
         try {
@@ -626,7 +555,7 @@ The following formats will be used for tool calls and responses:
      */
     toolResultsNote () {
         const conv = this.conversation();
-        return (conv && typeof conv.toolResultsNote === "function") ? conv.toolResultsNote() : null;
+        return conv ? conv.toolResultsNote() : null;
     }
 
     /**
@@ -640,7 +569,7 @@ The following formats will be used for tool calls and responses:
      */
     maxToolResultChars () {
         const conv = this.conversation();
-        return (conv && typeof conv.maxToolResultChars === "function") ? conv.maxToolResultChars() : 64000;
+        return conv ? conv.maxToolResultChars() : 64000;
     }
 
     removeAllToolCalls () {

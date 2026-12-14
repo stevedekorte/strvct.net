@@ -3,5 +3,6 @@
     "Definitions/_imports.json",
     "Calls/_imports.json",
     "Events/_imports.json",
+    "SvRepeatGuard.js",
     "SvAssistantToolKit.js"
 ]
