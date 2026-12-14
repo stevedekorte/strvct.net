@@ -4,5 +4,7 @@
     "Calls/_imports.json",
     "Events/_imports.json",
     "SvRepeatGuard.js",
-    "SvAssistantToolKit.js"
+    "SvAssistantToolKit.js",
+    "SvAssistantToolKit_runtimeEvents.js",
+    "SvAssistantToolKit_errorGuard.js"
 ]

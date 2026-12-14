@@ -1,5 +1,8 @@
 [
     "SvToolCall.js",
+    "SvToolCall_parsing.js",
+    "SvToolCall_validation.js",
+    "SvToolCall_results.js",
     "SvToolCalls.js",
     "SvToolResult.js"
 ]
