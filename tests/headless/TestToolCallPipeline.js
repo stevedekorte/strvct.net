@@ -230,12 +230,14 @@ function lastSent (conversation) {
     return conversation.sent.last() ? conversation.sent.last().content : "";
 }
 
-function quietErrorReports () {
-    SvGlobals.get("SvToolCall").prototype.reportError = function () {};
-    const SvErrorReport = SvGlobals.get("SvErrorReport");
-    if (SvErrorReport) {
-        SvErrorReport.asyncSend = () => Promise.resolve();
-    }
+const errorReports = [];
+
+/** Error reports are kept here instead of sent; the rest of reporting runs (a stub of it hid a throw there). */
+function keepErrorReports () {
+    SvGlobals.get("SvErrorReport").asyncSend = (error, data) => {
+        errorReports.push(data);
+        return Promise.resolve();
+    };
 }
 
 async function checkTimings () {
@@ -293,6 +295,8 @@ async function checkFailures () {
     const answer = read(unknown.kit, tag("noSuchTool", "call_1"));
     await finishReply(unknown.kit);
     check(!(answer instanceof Error), "an unknown tool does not throw" + (answer instanceof Error ? ": " + answer.message : ""));
+    check(Boolean(unknown.kit.failedToolCalls().toolCallWithId("call_1")), "…the call is registered, and filed with the failures once answered");
+    check(errorReports.some(r => r.toolCall && r.toolCall.toolName === "noSuchTool" && r.toolCall.toolTarget === null), "…and its error report names no target");
     check(/noSuchTool/.test(lastSent(unknown.conversation)) && /"status": "failure"/.test(lastSent(unknown.conversation)), "…it is answered as a failure naming the tool");
 }
 
@@ -572,7 +576,7 @@ async function checkMessageOptions () {
     await boot();
     defineTarget();
     defineMessageTargets();
-    quietErrorReports();
+    keepErrorReports();
     await checkTimings();
     await checkSilence();
     await checkFailures();

@@ -207,9 +207,25 @@
         this.reportError(e);
     }
 
+    /**
+     * @description Sends the error to the error-report server, without
+     * waiting. Never throws: reporting must not stop a call from settling. A
+     * call with no tool definition (an unknown tool, unreadable JSON) has no
+     * target to name; asking for one threw here, after the result was made
+     * but before the call was registered (2026-12-14).
+     * @param {Error} e
+     * @category Reporting
+     */
     reportError (e) {
-        // Report error to the server if SvApp is available
-        const errorData = {
+        try {
+            SvErrorReport.asyncSend(e, this.errorReportData(e)).catch(error => console.warn(this.logPrefix(), "tool error report failed:", error && error.message));
+        } catch (error) {
+            console.warn(this.logPrefix(), "tool error report failed:", error && error.message);
+        }
+    }
+
+    errorReportData (e) {
+        const data = {
             name: "ToolCallError",
             message: e.message,
             extraMessage: e.extraMessage || null,
@@ -218,18 +234,13 @@
                 toolName: this.toolName(),
                 callId: this.callId(),
                 status: this.status(),
-                toolTarget: this.toolTarget().svType(),
-                //toolTargetJson: this.toolTarget().asJson()
+                toolTarget: this.hasToolDefinition() ? this.toolTarget().svType() : null
             }
         };
-
-        // Add call JSON if available
         if (this.callJson()) {
-            errorData.toolCall.parameters = this.callJson().parameters;
+            data.toolCall.parameters = this.callJson().parameters;
         }
-
-        // Don't block execution, send asynchronously
-        SvErrorReport.asyncSend(e, errorData);
+        return data;
     }
 
     hasError () {
