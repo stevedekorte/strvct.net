@@ -57,6 +57,13 @@ Function.prototype.getMetaProperty = function (key) {
     return this._meta?.[key];
 };
 
+// Whether the key was declared on this function (a default answered by a
+// getter is not a declaration). Used where one method's declared options
+// override another's: an object message's over its verb's.
+Function.prototype.hasMetaProperty = function (key) {
+    return this._meta !== undefined && Object.hasOwn(this._meta, key);
+};
+
 // name
 
 Function.prototype.assistantToolName = function () {
@@ -547,6 +554,31 @@ Function.prototype.setCallableBy = function (roles) {
 
 Function.prototype.callableBy = function () {
     return this.getMetaProperty("callableBy") ?? [];
+};
+
+// An AI object message: a method the AI may send to its object, through the
+// object-message verb (SvObjectMessageDispatcher), declared by including
+// "ai" in callableBy. It is described like a tool (setDescription,
+// addParameter, setReturnTypes), takes (args, toolCall) and answers its
+// result. The tool options above (timing, blocking, silent, externally
+// completed) apply to it when declared on it; otherwise the verb's apply.
+
+Function.prototype.isAiMessage = function () {
+    return this.callableBy().includes("ai");
+};
+
+// The object-message verb: a tool whose calls carry { target, message:
+// { method, args } } and are dispatched to the target's AI message. Its
+// calls take their options from the message method they resolve to.
+
+Function.prototype.setIsObjectMessageVerb = function (aBool) {
+    assert(Type.isBoolean(aBool));
+    this.setMetaProperty("isObjectMessageVerb", aBool);
+    return this;
+};
+
+Function.prototype.isObjectMessageVerb = function () {
+    return this.getMetaProperty("isObjectMessageVerb") === true;
 };
 
 // messageMode — how a successful invocation is replicated:

@@ -310,7 +310,7 @@ async function main () {
     const toolCallSource = ["SvToolCall.js", "SvToolCall_results.js"].map(name => fs.readFileSync(path.join(strvctRoot, "source/library/services/AiServiceKit/Tools/Calls", name), "utf8")).join("\n"); // the class, and how a call settles
     check(/handleCallSuccess \(resultValue\) \{\s*return SvTransactionContext\.runOutside/.test(toolCallSource), "handleCallSuccess runs outside");
     check(/handleCallError \(e\) \{\s*return SvTransactionContext\.runOutside/.test(toolCallSource), "handleCallError runs outside");
-    check(/const result = this\.applyMethodInTransaction\(method, toolTarget\)/.test(toolCallSource), "makeCall runs a synchronous method through applyMethodInTransaction");
+    check(/this\.applyMethodInTransaction\(method, toolTarget\)/.test(toolCallSource), "makeCall runs a synchronous method through applyMethodInTransaction");
 
     await pool.promiseClose();
 }

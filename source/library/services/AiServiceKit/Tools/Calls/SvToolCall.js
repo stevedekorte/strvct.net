@@ -229,6 +229,17 @@ Example Tool call format:
         }
 
         {
+            // For a call of the object-message verb: the message method it
+            // names, once found (not stored). Unfound is not remembered: the
+            // target may be made by an earlier call of the same reply.
+            const slot = this.newSlot("resolvedMessageMethod", null);
+            slot.setSlotType("Function");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+            slot.setIsInJsonSchema(false);
+        }
+
+        {
             const slot = this.newSlot("reminder", null);
             slot.setDescription("An advisory action reminder to include with the result — e.g. a housekeeping step the tool implementation knows is due at this moment (see SvToolResult.reminder).");
             slot.setSlotType("String");
@@ -376,17 +387,63 @@ Example Tool call format:
     }
 
     parametersDict () {
-        return this.callJson().parameters;
+        const json = this.callJson();
+        return json ? json.parameters : undefined; // none after a parse error
     }
 
-    // helpers
+    // --- options: the tool's, or its message's ---
+
+    /**
+     * @description For a call of the object-message verb, the message method
+     * it names on its target (SvObjectMessageDispatcher), or null: for any
+     * other tool, or while the target or method cannot be found.
+     * @returns {Function|null}
+     * @category Options
+     */
+    messageMethod () {
+        if (this.resolvedMessageMethod()) {
+            return this.resolvedMessageMethod();
+        }
+        const definition = this.toolDefinition();
+        if (!definition || !definition.toolMethod().isObjectMessageVerb()) {
+            return null;
+        }
+        const method = SvObjectMessageDispatcher.clone().setRoot(this.toolTarget()).messageMethodFor(this);
+        this.setResolvedMessageMethod(method);
+        return method;
+    }
+
+    /**
+     * @description The method whose option applies: an object message's
+     * own, when it declared that option, or else the tool's. A message that
+     * declares nothing behaves as its verb does.
+     * @param {String} metaKey - The option's metadata key ("toolTiming", "isBlockingTool", ...).
+     * @returns {Function}
+     * @category Options
+     */
+    optionMethod (metaKey) {
+        const message = this.messageMethod();
+        return (message && message.hasMetaProperty(metaKey)) ? message : this.toolDefinition().toolMethod();
+    }
 
     isOnStreamTool () {
-        return this.toolDefinition().toolMethod().callsOnStreamTool();
+        return this.optionMethod("toolTiming").callsOnStreamTool();
     }
 
     isBlockingTool () {
-        return this.toolDefinition().toolMethod().isBlockingTool();
+        return this.optionMethod("isBlockingTool").isBlockingTool();
+    }
+
+    isExternallyCompletedTool () {
+        return this.optionMethod("isExternallyCompletedTool").isExternallyCompletedTool();
+    }
+
+    isSilentSuccess () {
+        return this.optionMethod("isSilentSuccess").isSilentSuccess();
+    }
+
+    isSilentError () {
+        return this.optionMethod("isSilentError").isSilentError();
     }
 
     // make call
@@ -397,62 +454,13 @@ Example Tool call format:
         try {
             this.setStatus("calling");
             this.armStuckCallWatchdogIfNeeded();
-
-            let toolTarget = this.toolTarget();
-            let methodName = this.toolDefinition().name();
-            let method = toolTarget.methodNamed(methodName);
-            //const parametersDict = this.parametersDict();
-
-            // should we instantiate the parameter objects and replace them as values in the json, or just pass the json?
-            // we should probably do the latter as it's more flexible
-            // however, we don't want each tool call method to have to repeat code to:
-            // - parse the parameters,
-            // - instantiate the parameter objects
-            // - potentially deal with errors such as:
-            //   - invalid spec errors
-            //   - missing required parameters
-            //   - invalid parameter types
-            //   - unknown parameters
-            //   - etc.
-
-            // Call the method and handle both sync and async functions
-            const isAsync = Type.isAsyncFunction(method);
-
-            // note: we don't use the return value, instead we rely on the tool method to call setCallResult() or handleCallError() when the result is ready.
-            if (isAsync) {
-                await method.apply(toolTarget, [this]); // a rejection here is caught by the outer try/catch
+            const toolTarget = this.toolTarget();
+            const method = toolTarget.methodNamed(this.toolDefinition().name());
+            if (Type.isAsyncFunction(method)) {
+                this.settleWithAnswer(await method.apply(toolTarget, [this])); // a rejection is caught below
             } else {
-                // A non-async tool method may kick off async work and return a
-                // promise. If that promise rejects, the outer try/catch (which has
-                // already returned) never sees it — leaving a blocking call stuck
-                // at "calling" forever and the chat input disabled. Route the
-                // rejection to handleCallError so it settles as a normal
-                // completed-with-error result the AI can react to.
-                const result = this.applyMethodInTransaction(method, toolTarget);
-                if (result && typeof result.then === "function") {
-                    result.then(undefined, (e) => {
-                        if (!this.isCompleted()) {
-                            this.handleCallError(Type.isError(e) ? e : new Error(String(e)));
-                        }
-                    });
-                }
+                this.settleWithAnswerWhenReady(this.applyMethodInTransaction(method, toolTarget));
             }
-
-            // NOTES:
-            // 1) there are methods that don't immediately return a value, such as dice rolls,
-            // so we need to be able to return *without* having a result value yet and
-            // leave it up to the method to call setCallResult() when the result is ready.
-            // or handleCallError() if there is an error.
-
-            // we also have to catch the errors that are thrown from the method
-
-            /*
-            let resultValue = method.apply(toolTarget, [this]);
-            if (Type.isUndefined(resultValue)) {
-                resultValue = null; // should we make this more strict and throw an error?
-            }
-            this.handleCallSuccess(resultValue);
-            */
         } catch (e) {
             console.error("---- TOOLCALL ERROR: ", e, " Error making tool call: " + this.toolDefinition().name());
             if (this.isCompleted()) {
@@ -463,6 +471,46 @@ Example Tool call format:
             }
             this.handleCallError(e);
         }
+    }
+
+    /**
+     * @description A tool method settles its call (setCallResult /
+     * setCallError, now or later, as a dice roll waits for the player), or
+     * answers its result: a value it returns, or a promise's, settles the
+     * call if the method did not. Undefined leaves the call to be settled
+     * later. An object message answers the same way.
+     * @param {*} answer - What the method returned (after any await).
+     * @category Making Calls
+     */
+    settleWithAnswer (answer) {
+        if (answer === undefined || this.isCompleted()) {
+            return;
+        }
+        if (!Type.isJsonType(answer)) {
+            this.handleCallError(new Error("the tool method answered a " + Type.typeName(answer) + ", which is not JSON; it should answer a JSON value or settle the call itself"));
+            return;
+        }
+        this.setCallResult(answer);
+    }
+
+    /**
+     * @description For a synchronous method: settles with its answer, or,
+     * when it answered a promise (it started async work), with what the
+     * promise answers. A rejection settles the call as an error, so a
+     * blocking call cannot stay "calling" with the chat input disabled.
+     * @param {*} answer
+     * @category Making Calls
+     */
+    settleWithAnswerWhenReady (answer) {
+        if (!answer || typeof answer.then !== "function") {
+            this.settleWithAnswer(answer);
+            return;
+        }
+        answer.then((value) => this.settleWithAnswer(value), (e) => {
+            if (!this.isCompleted()) {
+                this.handleCallError(Type.isError(e) ? e : new Error(String(e)));
+            }
+        });
     }
 
     /**
@@ -512,10 +560,9 @@ Example Tool call format:
     }
 
     armStuckCallWatchdogIfNeeded () {
-        const method = this.toolDefinition() && this.toolDefinition().toolMethod();
-        if (!method) return;
-        if (!method.isBlockingTool()) return;
-        if (method.isExternallyCompletedTool()) return;
+        if (!this.toolDefinition() || !this.isBlockingTool() || this.isExternallyCompletedTool()) {
+            return;
+        }
         this.addTimeout(() => {
             if (this.isCalling()) {
                 const secs = this.stuckCallTimeoutMs() / 1000;

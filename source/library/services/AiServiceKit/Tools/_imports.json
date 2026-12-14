@@ -1,6 +1,7 @@
 [
     "Json/_imports.json",
     "Definitions/_imports.json",
+    "Messages/_imports.json",
     "Calls/_imports.json",
     "Events/_imports.json",
     "SvRepeatGuard.js",

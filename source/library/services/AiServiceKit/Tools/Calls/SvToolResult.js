@@ -221,25 +221,18 @@ See schema for the particular tool call (whose name is in the toolName property)
         return this.status() === "success";
     }
 
-    toolMethod () {
-        const toolCall = this.toolCall();
-        if (!toolCall) {
-            throw new Error("Tool result has no associated tool call");
-        }
-        const toolDefinition = toolCall.findToolDefinition();
-        if (toolDefinition === null) {
-            toolCall.findToolDefinition();
-            throw new Error(this.logPrefix() + ".toolMethod() - Tool definition not found for tool call: " + toolCall.toolName());
-        }
-        return toolDefinition.toolMethod();
-    }
-
+    /**
+     * @description Whether a success sends nothing: the call's option (an
+     * object message's own, or its tool's).
+     * @returns {Boolean}
+     * @category Responding
+     */
     isSilentSuccess () {
-        return this.toolMethod().isSilentSuccess();
+        return this.toolCall().isSilentSuccess();
     }
 
     isSilentError () {
-        return this.toolMethod().isSilentError();
+        return this.toolCall().isSilentError();
     }
 
     doesRequireResponse () {

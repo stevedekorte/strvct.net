@@ -6,10 +6,10 @@ Framework architecture for multi-provider AI integration, streaming execution, t
 
 Strvct provides a comprehensive, multi-provider AI infrastructure built directly into the framework. Unlike traditional applications where AI integration requires writing bespoke API wrappers, per-screen tool specifications, and custom JSON serializers, Strvct's **Naked Objects** architecture makes the entire domain model **natively AI-operable** out of the box.
 
-Because every domain class declares instance properties as **slots** with metadata annotations (`slotType`, `canEditInspection`, `isSubnodeField`), Strvct exposes a universal AI tool surface consisting of just two generic, constant-size functions:
+Because every domain class declares its properties as **slots** with metadata (`slotType`, `canEditInspection`, `isSubnodeField`), and its methods can be described the same way, the AI acts on the model through a small, constant surface rather than a tool per screen:
 
-1. **`schema-fetch`**: Inspects slot metadata to generate JSON schemas for any domain class or live object instance.
-2. **`apply-patch`**: Validates and applies JSON patch payloads to mutate properties or update child relationships on live domain objects.
+1. **Patches**: JSON Patch (RFC 6902) applied to a node (`applyJsonPatches`), validated by its slots, to set values in bulk.
+2. **Object messages**: one verb that sends a message to an object, addressed by its `jsonId`, for anything the object should decide: a query it computes, an action whose rules it owns. See [Object Messages](#object-messages).
 
 <svg viewBox="0 0 820 230" width="820" xmlns="http://www.w3.org/2000/svg">
   <style>
@@ -35,7 +35,7 @@ Because every domain class declares instance properties as **slots** with metada
 
   <rect class="fill" x="290" y="20" width="240" height="50"/>
   <text x="305" y="38" class="b">Generic Tool Surface</text>
-  <text x="305" y="56" class="dim">schema-fetch &amp; apply-patch</text>
+  <text x="305" y="56" class="dim">patches &amp; object messages</text>
 
   <!-- Straight Down Flow to Annotation Bridge -->
   <line class="flow" x1="410" y1="70" x2="410" y2="95" marker-end="url(#aai)"/>
@@ -67,7 +67,7 @@ Because every domain class declares instance properties as **slots** with metada
   <text x="570" y="206" class="dim">Deferred notifications</text>
 </svg>
 
-This tool surface remains **constant in size** whether an application contains 5 domain classes or 500. When an AI agent generates an invalid patch, the framework's rejected response returns the slot schema, enabling the LLM to self-correct in real time.
+The tools stay the same whether an application has 5 domain classes or 500; what grows is each type's list of messages, generated from its methods. A refused patch or message is answered with what was wrong, so the model can correct it in its next call.
 
 ---
 
@@ -255,6 +255,54 @@ Two guards stop loops. A result over the conversation's `maxToolResultChars()` (
 - `onToolCallGateSettled(didSendMessage)`: the send gate finished a pass; the only signal that silent tool work is done.
 - `toolResultsNote()`: a note added to every results message, or null.
 - `maxToolResultChars()`: the result size limit above.
+
+## Object Messages
+
+The recommended way for the AI to act on the model. An object message is a method of a model object, sent by the AI to that object. Traditional tools still work, and suit what belongs to no object in the model.
+
+### Declaring a message
+
+A method becomes a message by including `"ai"` among the roles that may call it, and is described like a tool:
+
+```javascript
+initPrototype () {
+    const m = this.methodNamed("transfer");
+    m.setDescription("Moves this item into another container.");
+    m.addParameter("toContainerId", "string", "The destination's jsonId.");
+    m.setReturnTypes(["object"]);
+    m.setCallableBy(["ai"]);
+}
+
+transfer (args, toolCall) {
+    // ...check the destination, move the item...
+    return { moved: true };   // the result; or throw to refuse
+}
+```
+
+`callableBy` is also how a method is offered to other players in a multiplayer session (`"owner"`, `"anyClient"`, ...), so one declaration says who may send it. A message takes `(args, toolCall)` and answers its result; an answer of `undefined` is `null`. An override must be declared again to stay a message.
+
+### Sending one
+
+The AI sends messages through one tool, the object-message verb, declared on an assistant's root node with `setIsObjectMessageVerb(true)`. Its call is an ordinary tool call:
+
+```
+<tool-call>
+{ "toolName": "sendObjectMessage", "callId": "call_7",
+  "parameters": { "target": "bDdXuJzq62", "message": { "method": "transfer", "args": { "toContainerId": "x1" } } } }
+</tool-call>
+```
+
+The verb's method hands the call to `SvObjectMessageDispatcher`, which finds the target by its `jsonId` within the root (an assistant cannot address what is outside its own part of the model), checks the method is one of the target type's messages and that `args` fit its declared parameters, calls it, and settles the call with the answer. The root says which types it advertises (`setExposedClasses`); `protocolsPrompt()` renders their messages for the prompt, one line each.
+
+Each refusal settles the call with an error the AI can act on: no object with that `jsonId`; a method that is not one of the type's messages (listing the type's messages, with their args, and naming the type that has the method when it is another's); `args` that do not fit (with the method's parameter schema); or the method's own refusal, prefixed with the object and the method.
+
+### Options
+
+The tool options (timing, blocking, silent success or error, externally completed) may be declared on a message method; its call then follows them. A message that declares none follows its verb. A message declared externally completed that answers nothing is left for a person to settle, like a tool waiting on a dice roll.
+
+### Messages or tools
+
+Prefer a message when the action is on a model object: a query the object computes (an armor class), an action whose rules it owns (opening a door it may refuse to open), an effect composed from its own state (its portrait). Use a tool for what belongs to no object in the model: the assistant's own controls (continue, present choices), the outside world (a web search), and bulk state (patches, reading the state).
 
 ---
 
