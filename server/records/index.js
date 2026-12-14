@@ -11,6 +11,7 @@ const { InProcessNotifier } = require("./core/InProcessNotifier");
 const { BlobService } = require("./core/BlobService");
 const { FileBlobStore } = require("./blobs/FileBlobStore");
 const { SqliteRecordsStorage } = require("./storage/SqliteRecordsStorage");
+const { SpannerRecordsStorage, SPANNER_SCHEMA } = require("./storage/SpannerRecordsStorage");
 const { ScopeAuthorizer } = require("./auth/ScopeAuthorizer");
 const { DevIdentity, TokenIdentity } = require("./auth/identities");
 const { RecordsHttpServer } = require("./http/RecordsHttpServer");
@@ -47,5 +48,5 @@ function blobDirectoryFor (options) {
 
 module.exports = {
     createRecordsServer, PROTOCOL_VERSION,
-    RecordsService, InProcessNotifier, BlobService, FileBlobStore, SqliteRecordsStorage, ScopeAuthorizer, DevIdentity, TokenIdentity, RecordsHttpServer
+    RecordsService, InProcessNotifier, BlobService, FileBlobStore, SqliteRecordsStorage, SpannerRecordsStorage, SPANNER_SCHEMA, ScopeAuthorizer, DevIdentity, TokenIdentity, RecordsHttpServer
 };

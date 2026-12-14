@@ -6017,7 +6017,7 @@ The routes a records server answers, so SvCloudRecordStore can sync object pools
 
 `SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
 
-**Version 1.** Two servers answer it: undreamedof.ai's (Firebase Functions over Cloud Spanner), and strvct's reference server, `server/records` (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
+**Version 1.** Two servers answer it, both on the core in strvct's `server/records`: undreamedof.ai's (Firebase Functions, on that core's Spanner storage), and strvct's reference server (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
 
 ## Transport
 
@@ -8476,7 +8476,7 @@ Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-1
 2. **The conformance suite**, ported from the app's `recordsContract.test.js` and proved against the app's backings before anything is built on it.
 3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend**, with a headless strvct test that opens, commits and reads a pool through them.
 
-**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Step 5, blobs, followed. The server stores blobs as files by their hash, with the same routes as undreamedof.ai's server, so `SvFsClient` works against it unchanged, and blob GC runs from the references commits record. Step 6, the Spanner extraction, is what is left. It changes production storage and needs its own go.
+**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Step 5, blobs, followed. The server stores blobs as files by their hash, with the same routes as undreamedof.ai's server, so `SvFsClient` works against it unchanged, and blob GC runs from the references commits record. Step 6, the Spanner extraction, followed on Steve's go. strvct's server has a Spanner storage, and undreamedof.ai's Spanner backing now runs on strvct's core, so production records go through one implementation. The conformance suite passes on SQLite, Spanner and the app's emulator-only Firestore backing.
 
 ### 2. Navigation Feedback: measure first
 
@@ -8551,7 +8551,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
 | [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
-| [Records Server](../Records%20Server/) | Steps 1 to 5 built 2026-12-13 | Step 6 (Spanner) needs its own go. |
+| [Records Server](../Records%20Server/) | Steps 1 to 6 built 2026-12-13 | Production runs on the shared core once the app deploys. Next: a Spanner notifier, if several servers need watch. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
@@ -8936,7 +8936,7 @@ Source: /docs/Plans/Records%20Server/
 
 A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
-**Status:** agreed 2026-12-01; steps 1 to 5 done 2026-12-13; step 6 (Spanner) is next, and needs its own go. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
@@ -9051,7 +9051,21 @@ Today a guest learns of a commit from the host's `poolVersion` notice on undream
     - Opening the home pool after the shared `SvBlobPool` was already open under another name emptied it, in the test's order. An app opens the home pool first, so it does not meet this. The cause is not found yet; it is recorded here to look at.
 
     The conformance suite does not cover blobs: running it on undreamedof.ai's server would need the Storage emulator.
-6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go.
+6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go. **Done 2026-12-13**, on Steve's go.
+    - **strvct:** `storage/SpannerRecordsStorage` answers the core's storage calls on Spanner. Its tables, indexes and queries are the app's, unchanged, so production data needs no migration. It takes the database from its caller, so strvct gains no dependency. It also answers the unchecked reads the app's admin tools and blob GC use.
+    - **The core** gained one thing: the pool `putPool` writes says `isNew` when the commit creates it, so Spanner sets `created_at` once.
+    - **undreamedof.ai:** `recordsSpanner.js` is now the core over that storage. What stays in the app is what is the app's: the Firestore-scope authorizer, the database from its settings, deleting the pools of Nodes documents, and trusted rows in its stored shape, with Firestore `Timestamp`s. Every other module calls it as before. Deployed, the functions reach strvct's files through the copy their predeploy hook already makes (`vendor/`); `strvctRecordsServer.js` finds them. A deploy that skips the hook (`just fast-deploy`) uses the copy already there.
+    - **Behavior** is the same, with three small differences. A commit's payloads are now capped at 16 MB in total, which the core checks and the app's backing did not; the request limit stopped larger ones before. An expired receipt is no longer answered while it waits for Spanner's deletion policy. A request that is not a conflict or a retry now commits a transaction with nothing written, rather than rolling one back.
+    - **Tests**, on the Spanner emulator:
+        - the conformance suite passes on all three backings: 18 of 18 each;
+        - the app's contract tests pass on both of its backings: trusted reads, blob references, and deleting the pools of Nodes;
+        - all 87 of the app's records tests pass.
+    - **Checks:**
+        - Breaking the receipt lookup failed 2 cases, and keeping old blob references failed 1.
+        - Ordering children by id failed none. The suite's children case had each order key sort the same way as its id. It now uses keys that sort differently from the ids, and the break fails it.
+        - Checked directly: `created_at` is set on create and kept on update.
+
+    Left as they were: the app's Firestore backing, which is for the emulators only, and a Spanner notifier (change streams). The app tells clients of commits over its own bus.
 
 ## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)
 

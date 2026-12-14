@@ -14,7 +14,8 @@ server/records/
                   InProcessNotifier: tells watchers of each commit (records-watch);
                   BlobService: the blob routes, signed upload URLs, blob GC
   blobs/          FileBlobStore: blob bytes as files named by their SHA-256
-  storage/        SqliteRecordsStorage, on Node's built-in node:sqlite (Node 22.5 or later)
+  storage/        SqliteRecordsStorage, on Node's built-in node:sqlite (Node 22.5 or later);
+                  SpannerRecordsStorage, on Cloud Spanner (the caller hands in the database)
   auth/           ScopeAuthorizer (roles in the server's own tables; a user owns their home scope),
                   DevIdentity (one local user, this machine only), TokenIdentity (bearer tokens)
   http/           RecordsHttpServer: POST /records/<route>, JSON, CORS for listed origins;
@@ -22,7 +23,7 @@ server/records/
   conformance/    the protocol's test suite, run against any server
 ```
 
-No dependencies beyond Node. On Node 22, `node:sqlite` prints an "experimental" warning once.
+No dependencies beyond Node. On Node 22, `node:sqlite` prints an "experimental" warning once. The Spanner storage needs `@google-cloud/spanner`, which the caller requires and makes the database with, so this folder does not depend on it.
 
 ### Running one
 
@@ -54,6 +55,20 @@ SvFsClient.shared().setBackend(SvRecordsServerFsBackend.clone().setRecordsBacken
 await SvFsClient.shared().asyncUploadLocalBlob({ hash, scopeRootId: "local" }); // from SvBlobPool
 const url = await SvFsClient.shared().asyncBlobUrl(hash);                       // no token needed to read it
 ```
+
+### On Cloud Spanner
+
+`SpannerRecordsStorage` is the storage undreamedof.ai's server runs on in production. It answers the same calls as the SQLite storage, so `RecordsService` runs on it unchanged. Apply `SPANNER_SCHEMA` to a database, then:
+
+```javascript
+const { Spanner } = require("@google-cloud/spanner");
+const database = new Spanner({ projectId }).instance(instanceId).database(databaseId);
+const service = new RecordsService({ storage: new SpannerRecordsStorage(database), authorizer });
+```
+
+Spanner keeps records only, not scopes, so the authorizer reads scope roles from wherever the app keeps them. undreamedof.ai reads them from Firestore (`Servers/Firebase/functions/src/nodes/recordsSpanner.js`). There is no Spanner notifier yet: a single server can use `InProcessNotifier`, and several servers need a shared feed, such as Spanner change streams. Blobs on Spanner are the app's business too: undreamedof.ai keeps them in Cloud Storage, and GC reads `poolsReferencingBlobs` and `isBlobReferenced` from this storage.
+
+The storage also answers unchecked reads for a server's own tools (admin pages, GC, migrations), which must never be routes: `rootRow`, `scopeRootRowsAll`, `rootRowsOfClass`, `forEachRootRow`, `poolIdsInScopes`, `poolsReferencingBlobs`, `isBlobReferenced` and `recordPayload`.
 
 ### Plugging in other parts
 
@@ -88,4 +103,4 @@ const { conformanceCases } = require("./conformance/recordsConformance");
 test.each(conformanceCases())("%s", (name, run) => run(harness));
 ```
 
-undreamedof.ai runs it this way against its Firestore and Spanner backings (`Servers/Firebase/functions/src/nodes/__tests__/recordsConformance.test.js`). strvct runs it against this server over HTTP (`tests/headless/TestRecordsServerConformance.js`).
+undreamedof.ai runs it this way against its Firestore and Spanner backings (`Servers/Firebase/functions/src/nodes/__tests__/recordsConformance.test.js`); its Spanner backing is this folder's `RecordsService` on `SpannerRecordsStorage`. strvct runs it against this server over HTTP (`tests/headless/TestRecordsServerConformance.js`).

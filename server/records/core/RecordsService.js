@@ -7,7 +7,7 @@
  * route's answer for a verified caller (null when not signed in), and a
  * refusal throws an Error with a protocol code.
  *
- * A storage adapter (storage/SqliteRecordsStorage.js is the first) answers:
+ * A storage adapter answers:
  *
  *   transaction (fn)              runs fn(tx) as one transaction; tx answers the
  *                                 reads below and the writes
@@ -22,6 +22,11 @@
  *   deletePool (poolId)                   how many records it held
  *   tx: putPool (pool), putRecords (rows), replaceBlobRefs (poolId, objectIds, refs),
  *       putReceipt (poolId, requestId, answer, expiresAt)
+ *   backingName (), close ()
+ *
+ * putPool's pool has the fields `pool` answers, plus `isNew` when the
+ * commit creates it. storage/SqliteRecordsStorage.js and
+ * storage/SpannerRecordsStorage.js are the two adapters.
  *
  * A record row is { poolId, objectId, modifiedVersion, isDeleted, parentId,
  * orderKey, payloadJson }.
@@ -326,7 +331,8 @@ class RecordsService {
             poolId: plan.part.poolId, rootObjectId: localPoolId(plan.part.poolId), scopeId: plan.scopeId, ownerUid: plan.ownerUid,
             version: plan.nextVersion, minDeltaVersion: old.minDeltaVersion || 0,
             parentId: root ? root.parentId : old.parentId || null, orderKey: root ? root.orderKey : old.orderKey || null,
-            rootClass: root ? checks.recordTypeOf(root.payloadJson) : old.rootClass || null
+            rootClass: root ? checks.recordTypeOf(root.payloadJson) : old.rootClass || null,
+            isNew: !plan.pool
         };
     }
 

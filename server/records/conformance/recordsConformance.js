@@ -271,14 +271,14 @@ conformanceCase("records-roots answers the root rows of chosen pools that the ca
 });
 
 conformanceCase("records-children answers the rows placed under a node, by (orderKey, objectId), after a cursor", async (t) => {
-    for (const [id, orderKey] of [["c", "b"], ["a", "a"], ["b", "b"], ["d", "c"]]) {
+    for (const [id, orderKey] of [["c", "a"], ["d", "b"], ["a", "b"], ["b", "c"]]) { // ordered by key, not by id
         await t.commit(commitOf(id, 0, [row(id, id, { n: id }, { parentId: "folder", orderKey })]));
     }
     const children = async (args, uid) => ids((await t.call(uid || ALICE, "records-children", Object.assign({ parentId: "folder" }, args))).rows);
-    assert.deepStrictEqual(await children({}), ["a", "b", "c", "d"], "in order");
-    assert.deepStrictEqual(await children({ after: "b", afterObjectId: "b" }), ["c", "d"], "after (b, b)");
-    assert.deepStrictEqual(await children({ after: "a" }), ["b", "c", "d"], "after orderKey a");
-    assert.deepStrictEqual(await children({ limit: 2 }), ["a", "b"], "a page of 2");
+    assert.deepStrictEqual(await children({}), ["c", "a", "d", "b"], "by orderKey, then objectId");
+    assert.deepStrictEqual(await children({ after: "b", afterObjectId: "a" }), ["d", "b"], "after (b, a)");
+    assert.deepStrictEqual(await children({ after: "a" }), ["a", "d", "b"], "after orderKey a");
+    assert.deepStrictEqual(await children({ limit: 2 }), ["c", "a"], "a page of 2");
     assert.deepStrictEqual(await children({}, BOB), [], "none that the caller may not read");
 });
 
