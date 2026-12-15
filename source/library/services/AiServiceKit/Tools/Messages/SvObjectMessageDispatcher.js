@@ -239,7 +239,8 @@
 
     /**
      * @description The JSON schema a message's args must fit: each declared
-     * parameter by its type. A parameter typed by a class must be an object;
+     * parameter by its type, and each one not declared optional present
+     * (addOptionalParameter). A parameter typed by a class must be an object;
      * its inside is the method's to check, because a class's generated
      * schema describes a stored object (it requires a jsonId) and an
      * argument describes one by value (a layout to sketch, which the method
@@ -254,7 +255,7 @@
         Object.keys(params).forEach((name) => {
             properties[name] = this.argSchemaFor(params[name]);
         });
-        return { type: "object", properties: properties };
+        return { type: "object", properties: properties, required: method.requiredParameterNames() };
     }
 
     argSchemaFor (param) {
@@ -280,7 +281,7 @@
 
     /**
      * @description One type's messages, a line each: name, description,
-     * args and return types.
+     * args (an optional one marked "?") and return types.
      * @param {Function} aClass
      * @returns {String}
      * @category Prompt
@@ -290,7 +291,7 @@
             const method = SvObjectMessageDispatcher.methodOf(aClass, name);
             const params = method.parameters();
             const keys = Object.keys(params);
-            const args = keys.length ? "args: { " + keys.map(k => k + " (" + params[k].type + "): " + params[k].description).join(", ") + " }" : "no args";
+            const args = keys.length ? "args: { " + keys.map(k => k + (method.isOptionalParameter(k) ? "?" : "") + " (" + params[k].type + "): " + params[k].description).join(", ") + " }" : "no args";
             const returns = method.returnTypes() ? method.returnTypes().join("|") : "object";
             return "- \"" + name + "\" — " + method.description() + " [" + args + "; returns " + returns + "]";
         });

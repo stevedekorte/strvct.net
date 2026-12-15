@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-14 · 491729ef
+Site build: STRVCT · 2026-12-14 · 419602ec
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -11934,7 +11934,7 @@ The AI sends messages through one tool, the object-message verb, declared on an 
 
 The verb's method hands the call to `SvObjectMessageDispatcher`, which finds the target by its `jsonId` within the root (an assistant cannot address what is outside its own part of the model), checks the method is one of the target type's messages and that `args` fit its declared parameters, calls it, and settles the call with the answer. The root says which types it advertises (`setExposedClasses`); `protocolsPrompt()` renders their messages for the prompt, one line each.
 
-Each refusal settles the call with an error the AI can act on: no object with that `jsonId`; a method that is not one of the type's messages (listing the type's messages, with their args, and naming the type that has the method when it is another's); `args` that do not fit (with the method's parameter schema; a parameter typed by a class must be an object, and its inside is the method's to check, since an argument describes an object by value); or the method's own refusal, prefixed with the object and the method.
+Each refusal settles the call with an error the AI can act on: no object with that `jsonId`; a method that is not one of the type's messages (listing the type's messages, with their args, and naming the type that has the method when it is another's); `args` that do not fit (with the method's parameter schema; every declared parameter is required unless declared with `addOptionalParameter`, or `"optional": true` in a raw dict, and the prompt marks an optional one with `?`; a parameter typed by a class must be an object, and its inside is the method's to check, since an argument describes an object by value); or the method's own refusal, prefixed with the object and the method.
 
 ### Options
 
