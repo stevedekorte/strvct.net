@@ -226,6 +226,11 @@
     argsRefusal (target, message) {
         const args = (message.args === undefined) ? {} : message.args;
         const schema = this.argsSchemaOf(target[message.method]);
+        const unknownRefusal = this.unknownArgsRefusal(target, message.method, args);
+        if (unknownRefusal) {
+            unknownRefusal.extraMessage = this.parametersNote(target, message.method, schema);
+            return unknownRefusal;
+        }
         const validator = new AjvValidator();
         validator.setJsonSchema(schema);
         if (validator.validate(args)) {
@@ -233,14 +238,38 @@
         }
         const error = new Error(this.invariantMessage({ field: "message.args", given: args, legal: target.svType() + "." + message.method + "'s parameters",
             hint: "the args do not fit: " + validator.errorMessageForLLM() }));
-        error.extraMessage = "The parameters of " + target.svType() + "." + message.method + ":\n" + JSON.stringify(schema, null, 2);
+        error.extraMessage = this.parametersNote(target, message.method, schema);
         return error;
     }
 
     /**
+     * @description The error for args naming a parameter the method does not
+     * declare (a misspelling, or another method's), or null. Names each one
+     * and lists the declared parameters, an optional one marked "?".
+     * Checked before the schema, whose own message does not name them.
+     * @returns {Error|null}
+     * @category Refusals
+     */
+    unknownArgsRefusal (target, methodName, args) {
+        const method = target[methodName];
+        const declared = Object.keys(method.parameters());
+        const unknown = Type.isDictionary(args) ? Object.keys(args).filter(name => !declared.includes(name)) : [];
+        if (unknown.length === 0) {
+            return null;
+        }
+        const legal = declared.length ? declared.map(name => name + (method.isOptionalParameter(name) ? "?" : "")).join(", ") : "(" + methodName + " takes no args)";
+        return new Error(this.invariantMessage({ field: "message.args", given: unknown.join(", "), legal: legal,
+            hint: unknown.map(name => "'" + name + "'").join(", ") + (unknown.length === 1 ? " is not a parameter" : " are not parameters") + " of " + target.svType() + "." + methodName + "; check the spelling against the declared ones and resend" }));
+    }
+
+    parametersNote (target, methodName, schema) {
+        return "The parameters of " + target.svType() + "." + methodName + ":\n" + JSON.stringify(schema, null, 2);
+    }
+
+    /**
      * @description The JSON schema a message's args must fit: each declared
-     * parameter by its type, and each one not declared optional present
-     * (addOptionalParameter). A parameter typed by a class must be an object;
+     * parameter by its type, each one not declared optional present
+     * (addOptionalParameter), and no others. A parameter typed by a class must be an object;
      * its inside is the method's to check, because a class's generated
      * schema describes a stored object (it requires a jsonId) and an
      * argument describes one by value (a layout to sketch, which the method
@@ -255,7 +284,7 @@
         Object.keys(params).forEach((name) => {
             properties[name] = this.argSchemaFor(params[name]);
         });
-        return { type: "object", properties: properties, required: method.requiredParameterNames() };
+        return { type: "object", properties: properties, required: method.requiredParameterNames(), additionalProperties: false };
     }
 
     argSchemaFor (param) {

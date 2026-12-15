@@ -51,17 +51,7 @@
 
     assertValidToolCallSchema () {
         const validator = new AjvValidator();
-
-        // Use asRootJsonSchema from the Function class which already builds a complete schema with definitions
-        const refSet = new Set();
-        const callSchema = SvToolCall.toolCallJsonSchemaForToolDefinition(this.toolDefinition(), refSet);
-        const definitions = this.definitionsForRefSet(refSet);
-        if (Type.isUndefined(callSchema.definitions)) {
-            callSchema.definitions = {};
-        }
-        Object.assign(callSchema.definitions, definitions);
-
-        validator.setJsonSchema(callSchema);
+        validator.setJsonSchema(this.toolDefinition().completeCallJsonSchema());
 
         // See if our own SvToolCall schema is valid
         if (validator.hasError()) {
@@ -85,7 +75,14 @@
 
     }
 
-    definitionsForRefSet (refSet) {
+    /**
+     * @description The schemas of the classes a call schema refers to, and
+     * of the classes those refer to, by type name.
+     * @param {Set} refSet
+     * @returns {Object}
+     * @category Validation
+     */
+    static definitionsForRefSet (refSet) {
         const definitions = {};
         const fullRefSet = new Set(refSet);
 
