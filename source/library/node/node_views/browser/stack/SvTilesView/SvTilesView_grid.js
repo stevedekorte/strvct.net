@@ -249,18 +249,18 @@
                cells share 1px lines, with a margin around the whole. Each
                cell draws its right and bottom lines inside itself and its top
                and left lines just outside, onto its neighbor's inside line,
-               so every line is 1px. The color is the theme's hairline unless
-               it names a rule for these grids.
+               so every line is 1px. The color is --sv-option-grid-rule, the
+               theme's hairline unless it names a rule for these grids.
                The outer top, left and right lines (on cells syncGridCells
                marks as on those edges) take --sv-option-grid-edge-rule: a
                theme that sets it transparent and the margin to 0 lets the
                grid run into the column's own borders. */
             .SvGridTiles[role="listbox"] {
                 gap: 0;
-                padding: var(--sv-option-grid-margin, 6px) !important;
+                padding: var(--sv-option-grid-margin) !important;
                 box-sizing: border-box;
-                --sv-grid-rule: var(--sv-option-grid-rule, var(--sv-hairline, rgba(128, 128, 128, 0.35)));
-                --sv-grid-edge-rule: var(--sv-option-grid-edge-rule, var(--sv-grid-rule));
+                --sv-grid-rule: var(--sv-option-grid-rule);
+                --sv-grid-edge-rule: var(--sv-option-grid-edge-rule);
             }
             .SvGridTiles[role="listbox"] > [role="option"] {
                 --sv-grid-line-top: var(--sv-grid-rule);
@@ -334,7 +334,7 @@
             }
             .SvGridTiles > [role="option"][aria-selected="true"] {
                 background-color: var(--sv-selection-active-bg) !important;
-                color: var(--sv-text-selected, inherit) !important;
+                color: var(--sv-text-selected) !important;
             }
             /* the outline means one thing: the keyboard cursor is here. The
                cursor's tile takes focus, and :focus-visible holds only when
@@ -350,13 +350,13 @@
                 outline: none;
             }
             .SvGridTiles > [role="option"]:focus-visible {
-                outline: 1px solid var(--sv-focus-ring-color, currentColor) !important;
+                outline: 1px solid var(--sv-focus-ring-color) !important;
                 outline-offset: -1px;
             }
             /* a label among choices: no surface, muted, not pressable */
             .SvGridTiles > [data-label-only] {
                 background-color: transparent !important;
-                opacity: var(--sv-tile-muted-opacity, 0.6);
+                opacity: var(--sv-tile-muted-opacity);
                 pointer-events: none;
             }
             .SvGridTiles .TileThumbnailView {

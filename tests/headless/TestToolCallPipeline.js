@@ -390,6 +390,7 @@ function defineMessageTargets () {
                 const m = this.methodNamed("lock");
                 m.setDescription("Locks the door with a key.");
                 m.addParameter("key", "string", "The key's name.");
+                m.addOptionalParameter("turns", "integer", "How many turns of the key.");
                 m.setReturnTypes(["object"]);
                 m.setCallableBy(["ai"]);
             }
@@ -426,7 +427,7 @@ function defineMessageTargets () {
             return { opened: true };
         }
         lock (args) {
-            return { lockedWith: args.key };
+            return { lockedWith: args.key, turns: args.turns || 1 };
         }
         slam () {
             throw new Error("the hinges are rusted");
@@ -536,7 +537,7 @@ async function checkMessages () {
     const names = SvGlobals.get("SvObjectMessageDispatcher").messageMethodNamesOf(SvGlobals.get("TestMsgDoor"));
     check(JSON.stringify(names) === JSON.stringify(["open", "lock", "slam", "chime", "holdOpen"]), "a type's messages are its methods declared callableBy \"ai\": " + names.join(", "));
     const prompt = newRoomKit().room.dispatcher().protocolsPrompt();
-    check(/Targets of type "TestMsgDoor"/.test(prompt) && /"lock" — Locks the door with a key. \[args: \{ key \(string\)/.test(prompt) && !/knock/.test(prompt), "the prompt lists each exposed type's messages, with their args");
+    check(/Targets of type "TestMsgDoor"/.test(prompt) && /"lock" — Locks the door with a key. \[args: \{ key \(string\): The key's name., turns\? \(integer\)/.test(prompt) && !/knock/.test(prompt), "the prompt lists each exposed type's messages, with their args (an optional one marked ?)");
 }
 
 async function checkMessageRefusals () {
@@ -554,6 +555,12 @@ async function checkMessageRefusals () {
     const badArgs = await sendOne("door1", "lock", { key: 7 });
     check(/invalid 'message.args'/.test(badArgs) && /must be string/.test(badArgs), "args that do not fit: says how");
     check(/The parameters of TestMsgDoor.lock/.test(badArgs), "…and carries the method's parameters' schema");
+
+    const missing = await sendOne("door1", "lock", { turns: 2 });
+    check(/invalid 'message.args'/.test(missing) && /must have required property 'key'/.test(missing), "a required arg left out: names it");
+    const optionalLeftOut = await sendOne("door1", "lock", { key: "brass" });
+    check(/"lockedWith": "brass"/.test(optionalLeftOut) && /"turns": 1/.test(optionalLeftOut), "…an optional one may be left out");
+    check(/invalid 'message.args'/.test(await sendOne("chest1", "unlock")), "…and no args at all is refused when one is required");
 
     check(/"copied"/.test(await sendOne("chest1", "copyLook", { look: { color: "red" } })), "a class-typed arg is an object, described by value (no jsonId needed)");
     check(/invalid 'message.args'/.test(await sendOne("chest1", "copyLook", { look: "red" })), "…and one that is not an object is refused");

@@ -144,6 +144,27 @@ Function.prototype.addParameter = function (name, type, description) {
     return this;
 };
 
+/**
+ * @description Declares a parameter a caller may leave out. Parameters are
+ * required unless declared this way; an object message whose args leave out
+ * a required one is refused before the method runs (SvObjectMessageDispatcher).
+ * A raw dict (addParameterWithNameAndDict) says the same with "optional": true.
+ */
+Function.prototype.addOptionalParameter = function (name, type, description) {
+    this.addParameter(name, type, description);
+    this.parameters()[name].optional = true;
+    return this;
+};
+
+Function.prototype.isOptionalParameter = function (name) {
+    const param = this.parameters()[name];
+    return Boolean(param && param.optional === true);
+};
+
+Function.prototype.requiredParameterNames = function () {
+    return Object.keys(this.parameters()).filter(name => !this.isOptionalParameter(name));
+};
+
 Function.prototype.parametersCallDescription = function () {
     const parameters = this.parameters();
     let parts = [];
