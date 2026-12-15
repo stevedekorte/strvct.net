@@ -3,7 +3,7 @@ subtitle: A reference server for SvCloudRecordStore's protocol, so a strvct app 
 ---
 # Records Server
 
-**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). In undreamedof.ai's production by 2026-12-15, so production records go through the shared core. The singleton fix that kept `SvBlobPool`'s database from being emptied by a second `clone()` went with it. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
