@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-14 · 419602ec
+Site build: STRVCT · 2026-12-14 · 19d2d10a
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -8462,7 +8462,7 @@ Source: /docs/Plans/Meta%20Plan/
 
 The order to do the other plans in, why, and what should change in them first.
 
-**As of:** 2026-12-13. Every plan page opens with a status line; this page orders them. The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 5 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
+**As of:** 2026-12-15. Every plan page opens with a status line; this page orders them. Since 12-13: Records Server step 6 was merged and was in undreamedof.ai's production by 12-15; a singleton's `clone()` no longer re-initializes its shared instance (it had emptied `SvBlobPool`'s open database); and the AI tools were cleaned up and object messages moved into the framework (see [AI tools and object messages](#ai-tools-and-object-messages-done-2026-12-15) below). The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 5 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
 
 ## Next Steps
 
@@ -8477,6 +8477,16 @@ Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-1
 3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend**, with a headless strvct test that opens, commits and reads a pool through them.
 
 **All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Step 5, blobs, followed. The server stores blobs as files by their hash, with the same routes as undreamedof.ai's server, so `SvFsClient` works against it unchanged, and blob GC runs from the references commits record. Step 6, the Spanner extraction, followed on Steve's go. strvct's server has a Spanner storage, and undreamedof.ai's Spanner backing now runs on strvct's core, so production records go through one implementation. The conformance suite passes on SQLite, Spanner and the app's emulator-only Firestore backing.
+
+### AI tools and object messages (done 2026-12-15)
+
+Not one of the steps chosen on 12-13; Steve asked for it after the `SvBlobPool` fix. It is described in [AI Services](../../Services/AI%20Services/).
+
+- **Cleanup** (2026-12-14). A tool's options are declared in one place on its method, each with a stated default (`setToolTiming("stream"|"completion")`, blocking, silent success or error, externally completed). A tool method may return its result. The toolkit's contract with its conversation is a protocol (`SvToolKitConversationProtocol`). The two loop guards share `SvRepeatGuard`. `SvToolCall` and `SvAssistantToolKit` were split into categories, and dead methods were removed. An unknown tool is refused with the list of tools instead of throwing, and a tool result's `extraMessage` reaches the AI again; it had been dropped since September 2025.
+- **Object messages** (2026-12-14). An action on a model object is a message to that object. It is still a tool call, through the app's `sendObjectMessage` verb (`setIsObjectMessageVerb(true)`), with the call's schema checked as usual. A method is a message when its `callableBy` includes `"ai"`. `SvObjectMessageDispatcher` finds the target by `jsonId` under the assistant's root, checks the method and the args against the target type's declared messages, and settles the call. Each refusal says what was wrong and what would have worked. Options declared on a message method apply to its call.
+- **Required arguments** (2026-12-15). A message's declared parameters are required unless declared with `addOptionalParameter`, so a missing one is refused, by name, before the method runs. Ordinary tools' parameter schemas still have no `required` list; extending the rule to them touches every tool, so it waits for a decision.
+
+The tests are `TestToolCallPipeline` (56 checks) in strvct, and the app's object-message tests, including a check that every parameter described as OPTIONAL is declared optional. A smoke test in the app passed on 2026-12-14, with calls injected through the real stream parser. The cleanup and object messages are in undreamedof.ai's production (main 9a00a3fb, by 12-15). The required arguments (main 6d80d93e) are on dev, where a playtest with a real GM is running; their production release waits on Steve.
 
 ### 2. Navigation Feedback: measure first
 
@@ -8551,7 +8561,8 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
 | [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
-| [Records Server](../Records%20Server/) | Steps 1 to 6 built 2026-12-13 | Production runs on the shared core once the app deploys. Next: a Spanner notifier, if several servers need watch. |
+| [Records Server](../Records%20Server/) | Steps 1 to 6 built 2026-12-13 | In undreamedof.ai's production by 2026-12-15: its records go through the shared core. Next: a Spanner notifier, if several servers need watch. |
+| [AI Services](../../Services/AI%20Services/) (tools and object messages) | Built 2026-12-14 to 12-15 | No plan page; see [above](#ai-tools-and-object-messages-done-2026-12-15). Open: whether ordinary tools get required parameters too. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
@@ -8936,7 +8947,7 @@ Source: /docs/Plans/Records%20Server/
 
 A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 
-**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). In undreamedof.ai's production by 2026-12-15, so production records go through the shared core. The singleton fix that kept `SvBlobPool`'s database from being emptied by a second `clone()` went with it. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
 
 ## Why
 
