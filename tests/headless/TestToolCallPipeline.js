@@ -562,6 +562,12 @@ async function checkMessageRefusals () {
     check(/"lockedWith": "brass"/.test(optionalLeftOut) && /"turns": 1/.test(optionalLeftOut), "…an optional one may be left out");
     check(/invalid 'message.args'/.test(await sendOne("chest1", "unlock")), "…and no args at all is refused when one is required");
 
+    const misspelled = await sendOne("door1", "lock", { key: "brass", turnz: 2 });
+    check(/invalid 'message.args'; got \\"turnz\\"; legal: key, turns\?/.test(misspelled) && /'turnz' is not a parameter of TestMsgDoor.lock/.test(misspelled), "an arg the method does not declare: names it, and lists the declared ones");
+    check(/The parameters of TestMsgDoor.lock/.test(misspelled), "…with the parameters' schema");
+    check(/takes no args/.test(await sendOne("door1", "open", { force: true })), "…and args to a method that takes none are refused");
+    check(/"opened": true/.test(await sendOne("door1", "open", {})), "…while empty args are fine");
+
     check(/"copied"/.test(await sendOne("chest1", "copyLook", { look: { color: "red" } })), "a class-typed arg is an object, described by value (no jsonId needed)");
     check(/invalid 'message.args'/.test(await sendOne("chest1", "copyLook", { look: "red" })), "…and one that is not an object is refused");
 
