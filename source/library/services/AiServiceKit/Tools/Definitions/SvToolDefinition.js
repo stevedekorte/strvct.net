@@ -204,8 +204,23 @@
         return schema;
     }
 
+    /**
+     * @description The schema a call of this tool is checked against: the
+     * call's envelope, the method's parameters, and the definitions of the
+     * classes they refer to. The definition's own check and each call's use
+     * this one schema.
+     * @returns {Object}
+     * @category Schema
+     */
+    completeCallJsonSchema () {
+        const refSet = new Set();
+        const schema = SvToolCall.toolCallJsonSchemaForToolDefinition(this, refSet);
+        schema.definitions = Object.assign(schema.definitions || {}, SvToolCall.definitionsForRefSet(refSet));
+        return schema;
+    }
+
     assertMethodHasValidJsonSchema () {
-        const rootSchema = this.toolMethod().asRootJsonSchema();
+        const rootSchema = this.completeCallJsonSchema();
         const validator = this.jsonSchemaValidator();
 
         try {

@@ -282,21 +282,6 @@ Function.prototype.resultRetentionNote = function () {
 
 // json schema for tool call use
 
-Function.prototype.jsonSchemaForParameter = function (parameter, refSet) {
-    assert(refSet, "refSet is required");
-    if (parameter.type.isCapitalized()) {
-        const aClass = SvGlobals.globals()[parameter.type];
-
-        return {
-            "$ref": aClass.jsonSchemaRef(refSet)
-        };
-    }
-    return {
-        "type": parameter.type,
-        "description": parameter.description
-    };
-};
-
 Function.prototype.returnsJsonSchema = function (refSet) {
     assert(refSet, "refSet is required");
 
@@ -325,114 +310,6 @@ Function.prototype.returnsJsonSchema = function (refSet) {
 
     return {
         "oneOf": oneOf
-    };
-};
-
-/*
-
-Example:
-    {
-        "toolName": "getWeather",
-        "description": "Retrieve the current weather for a specific location.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "location": {
-                    "type": "string",
-                    "description": "The city or place to get the weather for."
-                },
-                "unit": {
-                    "type": "string",
-                    "enum": ["celsius", "fahrenheit"],
-                    "description": "Temperature unit to use for the result."
-                }
-            },
-            "required": ["location"]
-        },
-        "returns": {
-            "$ref": "#/components/schemas/Weather"
-        }
-    }
-*/
-
-Function.prototype.asRootJsonSchema = function asRootJsonSchema (definitionsOnly = false) {
-    // NOTE: this uses a format of all definitions at the top level
-
-    const refSet = new Set();
-    /*
-    // useful for debugging classes put in the refSet
-    refSet._add = refSet.add;
-    refSet.add = function (aClass) {
-        if (!aClass.jsonSchemaDescription || aClass.jsonSchemaDescription() === null) {
-            throw new Error("refSet.add(" + aClass.svType() + ") - jsonSchemaDescription is null");
-        }
-        if (!this.has(aClass)) {
-            this._add(aClass);
-            console.log("refSet.add(" + aClass.svType() + ") size ", this.size);
-        }
-    }
-    */
-
-    const json = {
-        //"$id": this.svType(),
-        "$id": this.assistantToolName(),
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "description": this.description()
-    };
-
-    if (definitionsOnly) {
-        this.asJsonSchema(refSet); // we only do this to set the refSet to include all classes with this object references
-        assert(this.asJsonSchema); // sanity check - we'll need this
-        refSet.add(this); // now we add ourselve and we're ready to just share all the definitions
-    } else {
-        Object.assign(json, this.asJsonSchema(refSet)); // so schema is at top of dict
-        refSet.delete(this); // don't include ourself in the definitions, as we're the root schema
-    }
-
-    if (refSet.size) {
-        json.definitions = SvNode.jsonSchemaDefinitionsForRefSet.call(this, refSet);
-        //console.log("Object.keys(json.definitions).length = ", Object.keys(json.definitions).length);
-    }
-
-    return json;
-};
-
-Function.prototype.asJsonSchema = function (refSet = new Set()) {
-    const name = this.assistantToolName();
-
-    assert(name, "Assistant tool name is required");
-
-    const description = this.description();
-    assert(description, "Assistant tool description is required");
-
-    const paramsSchema = this.paramsSchema(refSet);
-
-    // Return a proper JSON Schema for the tool call structure
-    // The schema validates the actual tool call format expected
-    // For parameters, we need to wrap the paramsSchema in a proper object schema
-    const parametersObjectSchema = {
-        "type": "object",
-        "properties": paramsSchema,
-        "additionalProperties": false
-    };
-
-    return {
-        "type": "object",
-        "description": description,
-        "properties": {
-            "toolName": {
-                "type": "string",
-                "const": name,
-                "description": "The name of the tool to call"
-            },
-            "callId": {
-                "type": "string",
-                "description": "A unique identifier for the call"
-            },
-            "parameters": parametersObjectSchema
-        },
-        "required": ["toolName", "callId", "parameters"],
-        "additionalProperties": false
     };
 };
 
