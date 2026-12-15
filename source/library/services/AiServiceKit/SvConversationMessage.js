@@ -806,7 +806,7 @@
             // AI replies that the host never sees. See
             // SvConversation.shouldProcessToolCalls().
             const conv = this.conversation();
-            if (conv && typeof conv.shouldProcessToolCalls === "function" && !conv.shouldProcessToolCalls()) {
+            if (conv && !conv.shouldProcessToolCalls()) {
                 return;
             }
             this.requestResponse();

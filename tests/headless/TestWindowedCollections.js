@@ -105,7 +105,7 @@ async function main () {
 
     console.log("\nThe store pass: elements are placed rows, the node holds no ref to them");
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    let pool = SvPersistentObjectPool.clone();
+    let pool = SvPersistentObjectPool.newShared();
     pool.setName("TestWindowedCollections");
     pool.setRecordStore(store);
     await pool.promiseOpen();
@@ -131,7 +131,7 @@ async function main () {
 
     console.log("\nReopen: windows load from the store, in order, without dirtying");
     store.pools().clear();
-    pool = SvPersistentObjectPool.clone();
+    pool = SvPersistentObjectPool.newShared();
     pool.setName("TestWindowedCollections");
     pool.setRecordStore(store);
     await pool.promiseOpen();
@@ -183,11 +183,12 @@ async function main () {
         await pool.commitStoreDirtyObjects();
         await pool.promiseClose();
         store.pools().clear();
-        pool = SvPersistentObjectPool.clone();
+        pool = SvPersistentObjectPool.newShared();
         pool.setName("TestWindowedCollections");
         pool.setRecordStore(store);
         await pool.promiseOpen();
-        const conv2 = pool.rootOrIfAbsentFromClosure(() => { throw new Error("root should exist"); }).conversation();
+        session2 = pool.rootOrIfAbsentFromClosure(() => { throw new Error("root should exist"); }); // the reopened pool's session (newShared() makes a new pool, not the old one reset)
+        const conv2 = session2.conversation();
         conv2.prepareToAccess();
         check(conv2.messages().length === 2 && conv2.messages().every(m => m.conversation() === conv2), "the newest window's messages know their conversation");
         conv2.loadOlderWindow(5);
@@ -209,7 +210,7 @@ async function main () {
         await pool.promiseClose();
         SvGlobals.get("TestLegacyChat").prototype.setSubnodesAreWindowed(true); // the new build: the class is windowed now
         store.pools().clear();
-        pool = SvPersistentObjectPool.clone();
+        pool = SvPersistentObjectPool.newShared();
         pool.setName("TestWindowedCollections");
         pool.setRecordStore(store);
         await pool.promiseOpen();
@@ -221,7 +222,7 @@ async function main () {
         check(!pool.recordForPid(legacy2.puuid()).entries.some(e => e[0] === "subnodes") && legacy2.subnodeCount() === 4, "after a store pass the record has no subnodes ref and every element is a placed row (" + legacy2.subnodeCount() + ")");
         await pool.promiseClose();
         store.pools().clear();
-        pool = SvPersistentObjectPool.clone();
+        pool = SvPersistentObjectPool.newShared();
         pool.setName("TestWindowedCollections");
         pool.setRecordStore(store);
         await pool.promiseOpen();
@@ -247,7 +248,7 @@ async function main () {
         check(keysNow.every((k, i) => i === 0 || keysNow[i - 1] < k), "every row's key now follows the array order (" + keysNow.join(",") + ")");
         await pool.promiseClose();
         store.pools().clear();
-        pool = SvPersistentObjectPool.clone();
+        pool = SvPersistentObjectPool.newShared();
         pool.setName("TestWindowedCollections");
         pool.setRecordStore(store);
         await pool.promiseOpen();
@@ -340,7 +341,7 @@ async function main () {
         const rowKey = SvLocalRecordStore.rowKeyFor(pool.poolId(), removed.puuid());
         check(!store.kvMap().map().has(rowKey), "the close deleted the removed element's row (a quit now would keep nothing of it)");
         store.pools().clear();
-        pool = SvPersistentObjectPool.clone();
+        pool = SvPersistentObjectPool.newShared();
         pool.setName("TestWindowedCollections");
         pool.setRecordStore(store);
         await pool.promiseOpen();

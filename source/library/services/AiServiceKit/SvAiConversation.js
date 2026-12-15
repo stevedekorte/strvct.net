@@ -234,7 +234,7 @@
             tool.setIsToolable(true);
             tool.setIsSilentSuccess(true);
             tool.setIsSilentError(false);
-            tool.setCallsOnCompletionTool(true);
+            tool.setToolTiming("completion");
         }
     }
 
@@ -1563,7 +1563,7 @@
     onOrphanedToolCallTag (innerTagString, aMessage, contextTagName) {
         assert(aMessage);
         // Mirror/client conversations never drive tool calls locally
-        if (typeof this.shouldProcessToolCalls === "function" && !this.shouldProcessToolCalls()) {
+        if (!this.shouldProcessToolCalls()) {
             return;
         }
         this.assistantToolKit().handleOrphanedToolCallTagFromMessage(innerTagString, aMessage, contextTagName);

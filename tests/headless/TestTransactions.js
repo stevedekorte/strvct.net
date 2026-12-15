@@ -188,7 +188,7 @@ async function main () {
     const TestTxItem = SvGlobals.get("TestTxItem");
 
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestTransactions");
     pool.setRecordStore(store);
     await pool.promiseOpen();
@@ -202,7 +202,7 @@ async function main () {
 
     // reopen so the lazy slot holds a ref
     store.pools().clear();
-    const pool2 = SvPersistentObjectPool.clone();
+    const pool2 = SvPersistentObjectPool.newShared();
     pool2.setName("TestTransactions");
     pool2.setRecordStore(store);
     await pool2.promiseOpen();

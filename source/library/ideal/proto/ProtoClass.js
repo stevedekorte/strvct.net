@@ -110,12 +110,19 @@
     }
 
     /**
-     * Creates a clone of this class instance.
+     * Creates a clone of this class instance. For a singleton whose shared
+     * instance exists, answers that instance as it is: running init() on it
+     * again reset a live object (every SvObjectPool's SvBlobPool.clone() gave
+     * the open blob pool a new, unopened folder, so its blobs read as missing;
+     * 2026-12-14). instanceFromRecordInStore() already skips it the same way.
      * @returns {ProtoClass} The cloned object.
      * @category Cloning
      * @static
      */
     static clone () {
+        if (this.isSingleton() && this.hasShared()) {
+            return this.shared();
+        }
         const obj = this.preClone();
         if (typeof SvTransactionContext !== "undefined" && typeof SvNode !== "undefined" && obj instanceof SvNode) {
             SvTransactionContext.noteAllocated(obj); // before init: everything it does initializing is exempt from capture
@@ -189,6 +196,21 @@
     static setShared (v) {
         this.sharedContext()._shared = v;
         return this;
+    }
+
+    /**
+     * Replaces the shared instance with a new one and answers it: what a
+     * restart would make. The old instance is left as it is (close it first
+     * if it holds anything open). clone() no longer resets the shared
+     * instance, so this is the way to ask for a fresh one (tests that reopen
+     * a store).
+     * @returns {ProtoClass} The new shared instance.
+     * @category Shared State
+     * @static
+     */
+    static newShared () {
+        delete this.sharedContext()._shared;
+        return this.shared();
     }
 
     // --- init ---

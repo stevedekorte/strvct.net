@@ -48,7 +48,7 @@ async function main () {
     let bareError = null;
     try { await bare.asyncClear(); } catch (e) { bareError = e; }
     check(bareError && /not open/.test(bareError.message), "a bare clear of the unnamed, unopened blob pool is refused (it cleared another database)");
-    const booting = SvPersistentObjectPool.clone();
+    const booting = SvPersistentObjectPool.newShared();
     booting.setName(name);
     let clearError = null;
     try { await booting.asyncClearBlobPool(); } catch (e) { clearError = e; }

@@ -255,7 +255,7 @@
             this.stop("no conversation");
             return;
         }
-        if (conv.shouldProcessToolCalls && !conv.shouldProcessToolCalls()) {
+        if (!conv.shouldProcessToolCalls()) {
             this.updateStatus("waiting: client mirror does not drive the AI loop");
             return;
         }

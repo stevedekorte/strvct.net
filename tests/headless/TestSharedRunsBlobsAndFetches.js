@@ -85,7 +85,7 @@ function instrumentWrites (blobPool) {
 
 async function checkBlobPool () {
     const SvPersistentObjectPool = SvGlobals.get("SvPersistentObjectPool");
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestSharedRunsBlobsAndFetches-" + Date.now());
     await pool.promiseOpen();
     const blobs = pool.blobPool();

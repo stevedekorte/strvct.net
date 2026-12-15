@@ -105,7 +105,7 @@ function defineDoc () {
  * shared blob pool under its name, so a blob is stored after that.
  */
 async function commitDocNaming (hashFn) {
-    const pool = SvGlobals.get("SvPersistentObjectPool").clone();
+    const pool = SvGlobals.get("SvPersistentObjectPool").newShared();
     pool.setName("TestRecordsBlobs-doc-" + crypto.randomUUID());
     pool.setRecordStore(SvGlobals.get("SvLocalRecordStore").clone().useMemoryMap());
     await pool.promiseOpen();

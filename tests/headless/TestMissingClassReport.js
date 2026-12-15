@@ -86,7 +86,7 @@ async function main () {
     console.log("\nA pool stored on a build that has every class");
     const store = SvLocalRecordStore.clone().useMemoryMap();
     store.setOutlivesItsPools(true);
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestMissingClassReport");
     pool.setRecordStore(store);
     await pool.promiseOpen();

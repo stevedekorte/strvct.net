@@ -119,7 +119,7 @@ async function main () {
 
     console.log("\nA commit sends placements as row columns");
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestRecordCloudPlacement");
     pool.setRecordStore(store);
     await pool.promiseOpen();
