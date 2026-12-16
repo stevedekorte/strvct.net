@@ -217,7 +217,7 @@ initPrototypeToolSlots () {
 }
 ```
 
-A parameter's type is a JSON Schema primitive (`"string"`, `"number"`, `"integer"`, `"boolean"`, `"object"`, `"array"`, `"null"`) or the name of a class, whose JSON schema is referenced. `addParameterWithNameAndDict` takes a raw schema. The owner registers its tools with its conversation's toolkit: `toolDefinitions().addToolsForInstance(this)`.
+A parameter's type is a JSON Schema primitive (`"string"`, `"number"`, `"integer"`, `"boolean"`, `"object"`, `"array"`, `"null"`) or the name of a class, whose JSON schema is referenced. `addParameterWithNameAndDict` takes a raw schema. A parameter is required unless declared with `addOptionalParameter` (or `"optional": true` in a raw dict); the tool's definition lists the required ones, and allows no others. The owner registers its tools with its conversation's toolkit: `toolDefinitions().addToolsForInstance(this)`.
 
 The options, and what each is when not set:
 
@@ -241,7 +241,7 @@ The model writes a call in its reply as a `<tool-call>` tag holding JSON:
 </tool-call>
 ```
 
-`SvAiParsedResponseMessage` finds the tag as the reply streams and hands it to the toolkit, which makes an `SvToolCall`. The call's JSON is repaired if it can be, then checked against the tool's schema. The method is called with the `SvToolCall`, and it settles the call with `setCallResult(json)` or `setCallError(error)`, now or later. A synchronous method runs inside its node's pool transaction when `SvTransactionContext.toolCallsUseTransactions()` is on, so a throw rolls back what it changed.
+`SvAiParsedResponseMessage` finds the tag as the reply streams and hands it to the toolkit, which makes an `SvToolCall`. The call's JSON is repaired if it can be, then checked against the tool's schema: a call that leaves out a required parameter is refused, and so is one naming a parameter the tool does not declare, by name, with the declared ones listed (an optional one marked `?`). A refused call does not run. The method is called with the `SvToolCall`, and it settles the call with `setCallResult(json)` or `setCallError(error)`, now or later. A synchronous method runs inside its node's pool transaction when `SvTransactionContext.toolCallsUseTransactions()` is on, so a throw rolls back what it changed.
 
 When the reply is complete and no blocking call is still running, the results that are not silent go back to the AI together, as one invisible user message, `<tool-call-results>`, which asks for the next reply. Runtime event reports (errors with no call to own them, changes the user made) ride in the same message.
 
