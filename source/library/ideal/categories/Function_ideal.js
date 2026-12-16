@@ -146,9 +146,10 @@ Function.prototype.addParameter = function (name, type, description) {
 
 /**
  * @description Declares a parameter a caller may leave out. Parameters are
- * required unless declared this way; an object message whose args leave out
- * a required one is refused before the method runs (SvObjectMessageDispatcher).
- * A raw dict (addParameterWithNameAndDict) says the same with "optional": true.
+ * required unless declared this way; a tool call or object message that
+ * leaves out a required one is refused before the method runs
+ * (SvToolCall_validation, SvObjectMessageDispatcher). A raw dict
+ * (addParameterWithNameAndDict) says the same with "optional": true.
  */
 Function.prototype.addOptionalParameter = function (name, type, description) {
     this.addParameter(name, type, description);
@@ -163,6 +164,31 @@ Function.prototype.isOptionalParameter = function (name) {
 
 Function.prototype.requiredParameterNames = function () {
     return Object.keys(this.parameters()).filter(name => !this.isOptionalParameter(name));
+};
+
+/**
+ * @description The names in args this method does not declare: a
+ * misspelling, or another method's parameter. A call naming one is refused
+ * by name, so the caller is told its argument did nothing.
+ * @param {Object} args
+ * @returns {Array<String>}
+ */
+Function.prototype.undeclaredParameterNames = function (args) {
+    if (!Type.isDictionary(args)) {
+        return [];
+    }
+    const declared = Object.keys(this.parameters());
+    return Object.keys(args).filter(name => !declared.includes(name));
+};
+
+/**
+ * @description The declared parameters as a refusal lists them, an optional
+ * one marked "?" ("key, turns?"), or null when there are none.
+ * @returns {String|null}
+ */
+Function.prototype.parametersSignature = function () {
+    const names = Object.keys(this.parameters());
+    return names.length ? names.map(name => name + (this.isOptionalParameter(name) ? "?" : "")).join(", ") : null;
 };
 
 Function.prototype.parametersCallDescription = function () {
@@ -349,6 +375,15 @@ Function.prototype.paramsSchema = function (refSet) {
         }
         dict.description = paramDict.description;
     });
+
+    // Required unless declared optional (addOptionalParameter), and no
+    // others: the AI reads both from the tool's definition, and a call
+    // is checked against them before it runs.
+    const required = this.requiredParameterNames();
+    if (required.length > 0) {
+        paramsSchema.required = required;
+    }
+    paramsSchema.additionalProperties = false;
 
     return paramsSchema;
 };

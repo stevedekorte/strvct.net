@@ -43,6 +43,10 @@ Example Tool call format:
         schema.description = method.description();
         schema.properties.toolName = { "const": toolName };
         schema.properties.parameters = method.paramsSchema(refSet);
+        if (method.requiredParameterNames().length > 0) {
+            // a call that leaves the parameters out leaves its required ones out
+            schema.required = (schema.required || []).filter(name => name !== "parameters").concat(["parameters"]);
+        }
         return schema;
     }
 
