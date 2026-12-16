@@ -14,8 +14,33 @@
 (class SvToolCall_validation extends SvToolCall {
 
     assertValidCall () {
+        if (this.refuseUndeclaredParameters()) {
+            return;
+        }
         this.assertValidToolCallSchema();
-        // this.assertValidParametersSchema();
+    }
+
+    /**
+     * @description Settles the call as an error when its parameters name one
+     * the tool does not declare (a misspelling, or another tool's), naming
+     * each and listing the declared ones, an optional one marked "?".
+     * Checked before the schema, whose own message does not name them.
+     * @returns {Boolean} true if the call was refused
+     * @category Validation
+     */
+    refuseUndeclaredParameters () {
+        const method = this.toolDefinition().toolMethod();
+        const unknown = method.undeclaredParameterNames(this.callJson().parameters);
+        if (unknown.length === 0) {
+            return false;
+        }
+        const toolName = method.assistantToolName();
+        const e = new Error(this.invariantErrorMessage({ field: "parameters", given: unknown.join(", "),
+            legal: method.parametersSignature() || "(" + toolName + " takes no parameters)",
+            hint: unknown.map(name => "'" + name + "'").join(", ") + (unknown.length === 1 ? " is not a parameter" : " are not parameters") + " of " + toolName + "; check the spelling against the declared ones and resend" }));
+        e.extraMessage = "The parameters of " + toolName + ":\n" + JSON.stringify(method.paramsSchema(new Set()), null, 2);
+        this.handleCallError(e);
+        return true;
     }
 
     descriptionForSchemaValidationError (errorString) {

@@ -252,12 +252,11 @@
      */
     unknownArgsRefusal (target, methodName, args) {
         const method = target[methodName];
-        const declared = Object.keys(method.parameters());
-        const unknown = Type.isDictionary(args) ? Object.keys(args).filter(name => !declared.includes(name)) : [];
+        const unknown = method.undeclaredParameterNames(args);
         if (unknown.length === 0) {
             return null;
         }
-        const legal = declared.length ? declared.map(name => name + (method.isOptionalParameter(name) ? "?" : "")).join(", ") : "(" + methodName + " takes no args)";
+        const legal = method.parametersSignature() || "(" + methodName + " takes no args)";
         return new Error(this.invariantMessage({ field: "message.args", given: unknown.join(", "), legal: legal,
             hint: unknown.map(name => "'" + name + "'").join(", ") + (unknown.length === 1 ? " is not a parameter" : " are not parameters") + " of " + target.svType() + "." + methodName + "; check the spelling against the declared ones and resend" }));
     }

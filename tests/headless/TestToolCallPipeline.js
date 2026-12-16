@@ -79,6 +79,7 @@ function defineTarget () {
                 const tool = this.methodNamed("echo");
                 tool.setDescription("Answers its text.");
                 tool.addParameter("text", "string", "The text to answer.");
+                tool.addOptionalParameter("loudly", "boolean", "OPTIONAL. Answer in capitals.");
                 tool.setReturnTypes(["object"]);
                 tool.setIsToolable(true);
                 tool.setIsSilentSuccess(false);
@@ -134,7 +135,8 @@ function defineTarget () {
 
         echo (call) {
             this.ran().push("echo");
-            call.setCallResult({ echo: call.parametersDict().text });
+            const p = call.parametersDict();
+            call.setCallResult({ echo: p.loudly ? p.text.toUpperCase() : p.text });
         }
 
         beep (call) {
@@ -354,6 +356,48 @@ async function checkAnswers () {
     const content = lastSent(conversation);
     check(/"sum": 5/.test(content), "a synchronous method's answer is its result");
     check(/"sum": 9/.test(content), "…and so is an async method's");
+}
+
+async function checkParameters () {
+    console.log("\nA tool's parameters are required unless declared optional, and no others");
+    const schema = SvGlobals.get("TestToolTarget").prototype.echo.paramsSchema(new Set());
+    check(JSON.stringify(schema.required) === "[\"text\"]" && schema.additionalProperties === false, "the definition the AI reads lists the required one and allows no others");
+    check(!("required" in SvGlobals.get("TestToolTarget").prototype.beep.paramsSchema(new Set())), "…and a tool with none lists none");
+
+    const missing = newKit();
+    read(missing.kit, tag("echo", "call_1", {}));
+    await finishReply(missing.kit);
+    check(!missing.target.ran().includes("echo") && /"status": "failure"/.test(lastSent(missing.conversation)) && /text/.test(lastSent(missing.conversation)),
+        "a call leaving out a required parameter fails without running, naming it");
+
+    const bare = newKit();
+    read(bare.kit, JSON.stringify({ toolName: "echo", callId: "call_1" }));
+    await finishReply(bare.kit);
+    check(!bare.target.ran().includes("echo") && /"status": "failure"/.test(lastSent(bare.conversation)), "…and so does one with no parameters at all");
+
+    const optional = newKit();
+    read(optional.kit, tag("echo", "call_1", { text: "hi" }));
+    read(optional.kit, tag("echo", "call_2", { text: "hi", loudly: true }));
+    await finishReply(optional.kit);
+    check(/"echo": "hi"/.test(lastSent(optional.conversation)) && /"echo": "HI"/.test(lastSent(optional.conversation)), "an optional parameter may be left out or given");
+
+    const misspelled = newKit();
+    read(misspelled.kit, tag("echo", "call_1", { text: "hi", loud: true }));
+    await finishReply(misspelled.kit);
+    const content = lastSent(misspelled.conversation);
+    check(!misspelled.target.ran().includes("echo") && /'loud' is not a parameter of echo/.test(content) && /legal: text, loudly\?/.test(content),
+        "a misspelled parameter is refused by name, listing the declared ones (" + (content.match(/invalid 'parameters'[^"]*/) || ["none"])[0].slice(0, 160) + ")");
+
+    const none = newKit();
+    read(none.kit, tag("beep", "call_1", { volume: 3 }));
+    await settle();
+    await finishReply(none.kit);
+    check(!none.target.ran().includes("beep") && /\(beep takes no parameters\)/.test(lastSent(none.conversation)), "a parameter to a tool that takes none is refused");
+
+    const empty = newKit();
+    read(empty.kit, tag("beep", "call_1", {}));
+    await settle();
+    check(empty.target.ran().includes("beep"), "…and empty parameters are not");
 }
 
 // --- object messages ---
@@ -613,6 +657,7 @@ async function checkMessageOptions () {
     await checkErrorLoopGuard();
     await checkMirror();
     await checkAnswers();
+    await checkParameters();
     await checkMessages();
     await checkMessageRefusals();
     await checkMessageOptions();
