@@ -57,6 +57,13 @@ Function.prototype.getMetaProperty = function (key) {
     return this._meta?.[key];
 };
 
+// Whether the key was declared on this function (a default answered by a
+// getter is not a declaration). Used where one method's declared options
+// override another's: an object message's over its verb's.
+Function.prototype.hasMetaProperty = function (key) {
+    return this._meta !== undefined && Object.hasOwn(this._meta, key);
+};
+
 // name
 
 Function.prototype.assistantToolName = function () {
@@ -135,6 +142,53 @@ Function.prototype.addParameter = function (name, type, description) {
     };
 
     return this;
+};
+
+/**
+ * @description Declares a parameter a caller may leave out. Parameters are
+ * required unless declared this way; a tool call or object message that
+ * leaves out a required one is refused before the method runs
+ * (SvToolCall_validation, SvObjectMessageDispatcher). A raw dict
+ * (addParameterWithNameAndDict) says the same with "optional": true.
+ */
+Function.prototype.addOptionalParameter = function (name, type, description) {
+    this.addParameter(name, type, description);
+    this.parameters()[name].optional = true;
+    return this;
+};
+
+Function.prototype.isOptionalParameter = function (name) {
+    const param = this.parameters()[name];
+    return Boolean(param && param.optional === true);
+};
+
+Function.prototype.requiredParameterNames = function () {
+    return Object.keys(this.parameters()).filter(name => !this.isOptionalParameter(name));
+};
+
+/**
+ * @description The names in args this method does not declare: a
+ * misspelling, or another method's parameter. A call naming one is refused
+ * by name, so the caller is told its argument did nothing.
+ * @param {Object} args
+ * @returns {Array<String>}
+ */
+Function.prototype.undeclaredParameterNames = function (args) {
+    if (!Type.isDictionary(args)) {
+        return [];
+    }
+    const declared = Object.keys(this.parameters());
+    return Object.keys(args).filter(name => !declared.includes(name));
+};
+
+/**
+ * @description The declared parameters as a refusal lists them, an optional
+ * one marked "?" ("key, turns?"), or null when there are none.
+ * @returns {String|null}
+ */
+Function.prototype.parametersSignature = function () {
+    const names = Object.keys(this.parameters());
+    return names.length ? names.map(name => name + (this.isOptionalParameter(name) ? "?" : "")).join(", ") : null;
 };
 
 Function.prototype.parametersCallDescription = function () {
@@ -254,21 +308,6 @@ Function.prototype.resultRetentionNote = function () {
 
 // json schema for tool call use
 
-Function.prototype.jsonSchemaForParameter = function (parameter, refSet) {
-    assert(refSet, "refSet is required");
-    if (parameter.type.isCapitalized()) {
-        const aClass = SvGlobals.globals()[parameter.type];
-
-        return {
-            "$ref": aClass.jsonSchemaRef(refSet)
-        };
-    }
-    return {
-        "type": parameter.type,
-        "description": parameter.description
-    };
-};
-
 Function.prototype.returnsJsonSchema = function (refSet) {
     assert(refSet, "refSet is required");
 
@@ -297,132 +336,6 @@ Function.prototype.returnsJsonSchema = function (refSet) {
 
     return {
         "oneOf": oneOf
-    };
-};
-
-/*
-
-Example:
-    {
-        "toolName": "getWeather",
-        "description": "Retrieve the current weather for a specific location.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "location": {
-                    "type": "string",
-                    "description": "The city or place to get the weather for."
-                },
-                "unit": {
-                    "type": "string",
-                    "enum": ["celsius", "fahrenheit"],
-                    "description": "Temperature unit to use for the result."
-                }
-            },
-            "required": ["location"]
-        },
-        "returns": {
-            "$ref": "#/components/schemas/Weather"
-        }
-    }
-*/
-
-Function.prototype.asRootJsonSchema = function asRootJsonSchema (definitionsOnly = false) {
-    // NOTE: this uses a format of all definitions at the top level
-
-    const refSet = new Set();
-    /*
-    // useful for debugging classes put in the refSet
-    refSet._add = refSet.add;
-    refSet.add = function (aClass) {
-        if (!aClass.jsonSchemaDescription || aClass.jsonSchemaDescription() === null) {
-            throw new Error("refSet.add(" + aClass.svType() + ") - jsonSchemaDescription is null");
-        }
-        if (!this.has(aClass)) {
-            this._add(aClass);
-            console.log("refSet.add(" + aClass.svType() + ") size ", this.size);
-        }
-    }
-    */
-
-    const json = {
-        //"$id": this.svType(),
-        "$id": this.assistantToolName(),
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "description": this.description()
-    };
-
-    if (definitionsOnly) {
-        this.asJsonSchema(refSet); // we only do this to set the refSet to include all classes with this object references
-        assert(this.asJsonSchema); // sanity check - we'll need this
-        refSet.add(this); // now we add ourselve and we're ready to just share all the definitions
-    } else {
-        Object.assign(json, this.asJsonSchema(refSet)); // so schema is at top of dict
-        refSet.delete(this); // don't include ourself in the definitions, as we're the root schema
-    }
-
-    if (refSet.size) {
-        json.definitions = SvNode.jsonSchemaDefinitionsForRefSet.call(this, refSet);
-        //console.log("Object.keys(json.definitions).length = ", Object.keys(json.definitions).length);
-    }
-
-    return json;
-};
-
-Function.prototype.asJsonSchema = function (refSet = new Set()) {
-    const name = this.assistantToolName();
-
-    assert(name, "Assistant tool name is required");
-
-    const description = this.description();
-    assert(description, "Assistant tool description is required");
-
-    const paramsSchema = this.paramsSchema(refSet);
-
-    // Return a proper JSON Schema for the tool call structure
-    // The schema validates the actual tool call format expected
-    // For parameters, we need to wrap the paramsSchema in a proper object schema
-    const parametersObjectSchema = {
-        "type": "object",
-        "properties": paramsSchema,
-        "additionalProperties": false
-    };
-
-    return {
-        "type": "object",
-        "description": description,
-        "properties": {
-            "toolName": {
-                "type": "string",
-                "const": name,
-                "description": "The name of the tool to call"
-            },
-            "callId": {
-                "type": "string",
-                "description": "A unique identifier for the call"
-            },
-            "parameters": parametersObjectSchema
-        },
-        "required": ["toolName", "callId", "parameters"],
-        "additionalProperties": false
-    };
-};
-
-Function.prototype.asToolMetadata = function (refSet = new Set()) {
-    // This returns the full tool metadata including non-schema properties
-    const name = this.assistantToolName();
-    const description = this.description();
-    const paramsSchema = this.paramsSchema(refSet);
-
-    return {
-        "$id": name,
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "toolName": name,
-        "description": description,
-        "parameters": paramsSchema,
-        "returns": this.returnsJsonSchema(refSet),
-        "isSilentSuccess": this.isSilentSuccess(),
-        "isSilentError": this.isSilentError()
     };
 };
 
@@ -463,28 +376,44 @@ Function.prototype.paramsSchema = function (refSet) {
         dict.description = paramDict.description;
     });
 
+    // Required unless declared optional (addOptionalParameter), and no
+    // others: the AI reads both from the tool's definition, and a call
+    // is checked against them before it runs.
+    const required = this.requiredParameterNames();
+    if (required.length > 0) {
+        paramsSchema.required = required;
+    }
+    paramsSchema.additionalProperties = false;
+
     return paramsSchema;
 };
 
-Function.prototype.toolSpecPrompt = function () {
-    const json = this.asJsonSchema();
-    return JSON.stringify(json, null, 2);
-};
-
-// isToolable
+// --- AI tools ---
+// A method becomes a tool the AI may call with setIsToolable(true) and is
+// described with setDescription / addParameter / setReturnTypes above. Its
+// options, and what each is when not set:
+//
+//   setToolTiming("stream" | "completion")  "completion": run once the reply is
+//                                           complete; "stream" runs as soon as
+//                                           the call is read (sounds, music)
+//   setIsBlockingTool(bool)                 true: results, and the player's next
+//                                           turn, wait for it to settle
+//   setIsExternallyCompletedTool(bool)      false: a blocking call still
+//                                           "calling" after 60s is timed out;
+//                                           true for calls a person settles
+//   setIsSilentSuccess(bool)                true: a success sends the AI nothing
+//   setIsSilentError(bool)                  false: an error is sent to the AI
+//   setResultRetentionPolicy(string)        "keep" (above)
+//   setResultReminderMethodName(string)     none (above)
 
 Function.prototype.setIsToolable = function (aBool) {
     assert(Type.isBoolean(aBool));
     this.setMetaProperty("isToolable", aBool);
-    if (this.toolTiming() === null) {
-        // set a default
-        this.setToolTiming("on completion");
-    }
     return this;
 };
 
 Function.prototype.isToolable = function () {
-    return this.getMetaProperty("isToolable") == true;
+    return this.getMetaProperty("isToolable") === true;
 };
 
 // Is Blocking Tool - if true, the SvAssistantToolKit will wait for all blocking tool calls to complete before responding to the AI
@@ -500,7 +429,7 @@ Function.prototype.isBlockingTool = function () {
 };
 
 // Externally Completed Tool - if true, the tool call is settled by an external/user
-// action (e.g. rollRequest waits for the user to roll the dice) rather than by the
+// action (e.g. a request that waits for the user to roll dice) rather than by the
 // tool method itself. Such a call may legitimately sit in the "calling" state for an
 // unbounded time, so SvToolCall's stuck-call watchdog must NOT auto-error it.
 // Defaults to false (the tool is expected to settle itself promptly).
@@ -515,60 +444,29 @@ Function.prototype.isExternallyCompletedTool = function () {
     return this.getMetaProperty("isExternallyCompletedTool") === true;
 };
 
-// Tool Call Timing - when to make the tool call (on stream, on completion, on narration)
+// Tool timing - when a call runs: "completion" (the default) once the reply
+// that made it is complete, or "stream" as soon as the call is read from the
+// streaming reply. (setCallsOnStreamTool / setCallsOnCompletionTool and an
+// unbuilt "on narration" timing were replaced by this, 2026-12-14: the old
+// setters ignored their argument, so setCallsOnStreamTool(false) set stream.)
 
 Function.prototype.setToolTiming = function (timing) {
-    const validTimings = ["on stream", "on completion", "on narration"];
-    assert(validTimings.includes(timing), "Invalid timing: " + timing);
+    assert(["stream", "completion"].includes(timing), "tool timing must be \"stream\" or \"completion\", not " + JSON.stringify(timing));
     this.setMetaProperty("toolTiming", timing);
     return this;
 };
 
 Function.prototype.toolTiming = function () {
-    const value = this.getMetaProperty("toolTiming");
-    if (value) {
-        return value;
-    }
-    return "on completion";
-};
-
-// on completion
-
-Function.prototype.setCallsOnCompletionTool = function (aBool) {
-    assert(Type.isBoolean(aBool));
-    this.setToolTiming("on completion");
-    return this;
-};
-
-Function.prototype.callsOnCompletionTool = function () {
-    const notOnCompletion = this.toolTiming() !== "on completion";
-    return !notOnCompletion;
-};
-
-// on stream
-
-Function.prototype.setCallsOnStreamTool = function (aBool) {
-    assert(Type.isBoolean(aBool));
-    this.setToolTiming("on stream");
-    return this;
+    return this.getMetaProperty("toolTiming") || "completion";
 };
 
 Function.prototype.callsOnStreamTool = function () {
-    return this.toolTiming() === "on stream";
+    return this.toolTiming() === "stream";
 };
 
-// on narration
-
-Function.prototype.setCallsOnNarrationTool = function (aBool) {
-    assert(Type.isBoolean(aBool));
-    this.setToolTiming("on narration");
-    return this;
+Function.prototype.callsOnCompletionTool = function () {
+    return this.toolTiming() === "completion";
 };
-
-Function.prototype.callsOnNarrationTool = function () {
-    return this.toolTiming() == "on narration";
-};
-
 
 // --- Object-message primitive metadata ---
 // Describes how a method may be invoked as a typed object-message
@@ -589,6 +487,31 @@ Function.prototype.setCallableBy = function (roles) {
 
 Function.prototype.callableBy = function () {
     return this.getMetaProperty("callableBy") ?? [];
+};
+
+// An AI object message: a method the AI may send to its object, through the
+// object-message verb (SvObjectMessageDispatcher), declared by including
+// "ai" in callableBy. It is described like a tool (setDescription,
+// addParameter, setReturnTypes), takes (args, toolCall) and answers its
+// result. The tool options above (timing, blocking, silent, externally
+// completed) apply to it when declared on it; otherwise the verb's apply.
+
+Function.prototype.isAiMessage = function () {
+    return this.callableBy().includes("ai");
+};
+
+// The object-message verb: a tool whose calls carry { target, message:
+// { method, args } } and are dispatched to the target's AI message. Its
+// calls take their options from the message method they resolve to.
+
+Function.prototype.setIsObjectMessageVerb = function (aBool) {
+    assert(Type.isBoolean(aBool));
+    this.setMetaProperty("isObjectMessageVerb", aBool);
+    return this;
+};
+
+Function.prototype.isObjectMessageVerb = function () {
+    return this.getMetaProperty("isObjectMessageVerb") === true;
 };
 
 // messageMode — how a successful invocation is replicated:

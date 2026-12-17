@@ -12,7 +12,11 @@
  * the cloud is not a mirror, so `asyncPut` and `asyncDelete` refuse; a client
  * writes through `asyncCommit`.
  *
- * Routes (the protocol a server implements):
+ * Routes (the protocol a server implements; docs/Persistence/Records Protocol
+ * is the full statement):
+ *   records-info      {} → { protocolVersion, features, limits } — asked once,
+ *                     before the first commit; a major version this client does
+ *                     not know (knownProtocolVersions) refuses every later call
  *   records-open      { poolId } → { pool: { root, records, version, state } | null }
  *   records-changes   { poolId, sinceVersion } → { changes: { rows, tombstones, version, reloadRequired } | null }
  *   records-children  { parentId, after?, afterObjectId?, limit? } → { rows } (after the row (after, afterObjectId))
@@ -23,8 +27,8 @@
  *                     are the rows placed under it)
  *   records-commit    { poolId, baseVersion, requestId, writes, deletes, create? } → { status, version }
  *   records-limits    {} → { backing, maxOpsPerCommit, maxBytesPerCommit } — the largest
- *                     commit the backing takes (asked once, before the first commit);
- *                     a larger one is refused
+ *                     commit the backing takes; a larger one is refused. Asked only of
+ *                     a server that does not answer records-info (version 1, no features)
  */
 (class SvCloudRecordStore extends ProtoClass {
 
@@ -53,21 +57,77 @@
             slot.setDescription("scopeId → whether the caller may write it, as the backend last said");
         }
         {
-            const slot = this.newSlot("commitLimits", null);
+            const slot = this.newSlot("serverInfo", null);
             slot.setSlotType("Object");
             slot.setAllowsNullValue(true);
-            slot.setDescription("the backend's { backing, maxOpsPerCommit, maxBytesPerCommit }, once asked; null until then");
+            slot.setDescription("the server's { protocolVersion, features, limits }, once asked; null until then");
         }
         {
-            const slot = this.newSlot("commitLimitsWaitMs", 1500);
+            const slot = this.newSlot("serverInfoWaitMs", 1500);
             slot.setSlotType("Number");
-            slot.setDescription("the longest a commit waits for the limits before going on with the defaults (the ask carries on)");
+            slot.setDescription("the longest a commit waits for the server's info before going on with the default limits (the ask carries on)");
         }
         {
-            const slot = this.newSlot("hasWarnedOfCommitLimits", false);
+            const slot = this.newSlot("hasWarnedOfServerInfo", false);
             slot.setSlotType("Boolean");
-            slot.setDescription("whether a failed records-limits ask was reported (once per store)");
+            slot.setDescription("whether a failed records-info ask was reported (once per store)");
         }
+    }
+
+    // --- the server's info: protocol version, features, limits ---
+
+    /**
+     * @description The protocol major versions this client speaks.
+     * @returns {Array<Number>}
+     * @category Server Info
+     */
+    knownProtocolVersions () {
+        return [1];
+    }
+
+    /**
+     * @description The server's commit limits, once it has said; else null.
+     * @returns {Object|null} { backing, maxOpsPerCommit, maxBytesPerCommit }
+     * @category Server Info
+     */
+    commitLimits () {
+        const info = this.serverInfo();
+        return info ? info.limits || null : null;
+    }
+
+    /**
+     * @description Whether the server offers an optional part of the
+     * protocol ("watch"). False until it has said.
+     * @param {String} featureName
+     * @returns {Boolean}
+     * @category Server Info
+     */
+    hasFeature (featureName) {
+        const info = this.serverInfo();
+        return !!info && Array.isArray(info.features) && info.features.includes(featureName);
+    }
+
+    /**
+     * @description Whether the server speaks a protocol version this client
+     * does not: true only once it has said so.
+     * @returns {Boolean}
+     * @category Server Info
+     */
+    hasUnknownProtocolVersion () {
+        const info = this.serverInfo();
+        return !!info && !this.knownProtocolVersions().includes(info.protocolVersion);
+    }
+
+    /**
+     * @description The error every call answers once the server has named a
+     * protocol version this client does not know.
+     * @returns {Error}
+     * @category Server Info
+     */
+    unknownProtocolVersionError () {
+        const error = new Error("the records server speaks protocol version " + this.serverInfo().protocolVersion + "; this client knows version " + this.knownProtocolVersions().join(", ") + " (docs/Persistence/Records Protocol)");
+        error.code = "unsupported-protocol-version";
+        return error;
     }
 
     /**
@@ -97,44 +157,59 @@
     }
 
     /**
-     * @description Asks the backend how large a commit it takes; until it
-     * answers, or if it cannot, the defaults hold. One ask at a time, shared by every commit,
-     * and a commit waits for it at most commitLimitsWaitMs: a table worker's
-     * first save once sat seven seconds behind asks that never returned
-     * (Plans/Session Startup).
-     * @category Write
+     * @description Asks the server for its info; until it answers, or if it
+     * cannot, the default limits hold. One ask at a time, shared by every
+     * commit, and a commit waits for it at most serverInfoWaitMs: a table
+     * worker's first save once sat seven seconds behind asks that never
+     * returned (Plans/Session Startup).
+     * @category Server Info
      */
-    async asyncEnsureCommitLimits () {
-        if (this.commitLimits()) {
+    async asyncEnsureServerInfo () {
+        if (this.serverInfo()) {
             return;
         }
         let timer = null;
-        const wait = new Promise((resolve) => { timer = setTimeout(resolve, this.commitLimitsWaitMs()); });
-        await Promise.race([this.asyncAskCommitLimitsOnce(), wait]);
+        const wait = new Promise((resolve) => { timer = setTimeout(resolve, this.serverInfoWaitMs()); });
+        await Promise.race([this.asyncAskServerInfoOnce(), wait]);
         clearTimeout(timer);
     }
 
     /**
-     * @description The one in-flight records-limits ask; a failed one is
-     * reported once, and the next commit asks again.
+     * @description The one in-flight ask; a failed one is reported once, and
+     * the next commit asks again.
      * @returns {Promise}
-     * @category Write
+     * @category Server Info
      */
-    asyncAskCommitLimitsOnce () {
-        return this.inFlightPromiseNamed("commitLimits", () => this.asyncAskCommitLimits());
+    asyncAskServerInfoOnce () {
+        return this.inFlightPromiseNamed("serverInfo", () => this.asyncAskServerInfo());
     }
 
-    async asyncAskCommitLimits () {
+    async asyncAskServerInfo () {
         try {
-            const limits = await this.call("records-limits", {});
-            if (limits && Number.isInteger(limits.maxOpsPerCommit)) {
-                this.setCommitLimits(limits);
+            const info = await this.asyncFetchServerInfo();
+            if (info && Number.isInteger(info.protocolVersion)) {
+                this.setServerInfo(info);
             }
         } catch (error) {
-            if (!this.hasWarnedOfCommitLimits()) {
-                this.setHasWarnedOfCommitLimits(true);
-                console.warn("SvCloudRecordStore: records-limits failed; using the default commit limits until it answers:", error && error.message);
+            if (!this.hasWarnedOfServerInfo()) {
+                this.setHasWarnedOfServerInfo(true);
+                console.warn("SvCloudRecordStore: records-info failed; using the default commit limits until it answers:", error && error.message);
             }
+        }
+    }
+
+    /**
+     * @description records-info, or for a server older than it,
+     * records-limits read as version 1 with no features.
+     * @returns {Promise<Object>} { protocolVersion, features, limits }
+     * @category Server Info
+     */
+    async asyncFetchServerInfo () {
+        try {
+            return await this.backend().callFunction("records-info", {});
+        } catch {
+            const limits = await this.backend().callFunction("records-limits", {});
+            return { protocolVersion: 1, features: [], limits: limits };
         }
     }
 
@@ -152,6 +227,9 @@
 
     async call (name, args) {
         assert(this.backend(), "SvCloudRecordStore has no backend");
+        if (this.hasUnknownProtocolVersion()) {
+            throw this.unknownProtocolVersionError();
+        }
         return this.backend().callFunction(name, args);
     }
 
@@ -319,7 +397,7 @@
      * @category Write
      */
     async asyncCommit (commit, options = {}) {
-        await this.asyncEnsureCommitLimits();
+        await this.asyncEnsureServerInfo();
         try {
             const gate = options.finalizeGate || null;
             if (gate && !await gate) {

@@ -59,3 +59,4 @@ Binary assets are stored using **Content-Addressable Storage (CAS)**:
 
 - [Local Object Pools](../Local%20Object%20Pools/index.html): Domain object graph persistence.
 - [Cloud Object Pools](../Cloud%20Object%20Pools/index.html): Cloud record synchronization.
+- [Records Protocol](../Records%20Protocol/index.html#blobs): the blob routes a server answers. strvct's own records server (`server/records`) stores blobs as files by their hash, and `SvRecordsServerFsBackend` points `SvFsClient` at it.

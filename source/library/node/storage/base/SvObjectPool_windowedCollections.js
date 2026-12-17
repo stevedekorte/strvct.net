@@ -101,6 +101,52 @@
         return unloaded.length;
     }
 
+    /**
+     * @description Whether a row deletion may start now: the pool is open and
+     * not closing. A deletion started during a close would queue behind the
+     * close's own and reach a closed store.
+     * @returns {Boolean}
+     * @category Windowed Collections
+     */
+    acceptsRowDeletions () {
+        return this.isOpen() && !this.isClosing();
+    }
+
+    /**
+     * @description Deletes, before the pool closes, the rows of elements that
+     * left a windowed collection and are still detached. Their deletion is
+     * scheduled for a later tick (deleteWindowedRowIfDetached), which a close
+     * in between would otherwise lose: the row keeps its parentId, so on the
+     * next open the removed element would be back in its collection. Queued
+     * behind any deletion already in flight (the map's transactions run in
+     * order), so awaiting this awaits those too.
+     * @returns {Promise<Number>} how many rows were deleted
+     * @category Windowed Collections
+     */
+    async asyncDeleteLeavingWindowedRows () {
+        if (this.isReplica()) {
+            return 0;
+        }
+        const pids = [...this.leavingWindowedPids()].filter(pid => this.isDetachedLeaver(pid) && this.hasRecordForPid(pid));
+        if (pids.length > 0) {
+            await this.recordStore().asyncDelete(pids.map(pid => ({ poolId: this.poolId(), objectId: pid })));
+        }
+        pids.forEach(pid => this.leavingWindowedPids().delete(pid));
+        return pids.length;
+    }
+
+    /**
+     * @description Whether a leaving element is still detached: not in
+     * memory, or in memory with no parent (a move re-attaches it).
+     * @param {String} pid
+     * @returns {Boolean}
+     * @category Windowed Collections
+     */
+    isDetachedLeaver (pid) {
+        const live = this.activeObjectForPid(pid);
+        return !live || !live.parentNode();
+    }
+
     windowedElementCount (node) {
         return this.recordStore().windowedRowCountForNode(this.poolId(), node.puuid());
     }
@@ -109,6 +155,9 @@
         SvTransactionContext.noteEffect("deleting a record row");
         if (this.isReplica()) {
             return this; // a replica's rows mirror the host's projection: it deletes nothing of its own
+        }
+        if (!this.acceptsRowDeletions()) {
+            return this; // closing or closed: the close deletes the rows still pending (asyncDeleteLeavingWindowedRows)
         }
         await this.recordStore().asyncDelete([{ poolId: this.poolId(), objectId: pid }]);
         // a windowed element left its collection: no record references it, so

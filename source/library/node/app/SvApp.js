@@ -76,7 +76,10 @@
         }
 
         /**
-         * @member {String} userInterfaceClassName
+         * @member {String} userInterfaceClassName - the UI to run: by default
+         * SvWebUserInterface in a browser (the model shown in a column
+         * browser) and SvUserInterface elsewhere. An app names its own in
+         * initPrototype.
          * @category UI
          */
         {
@@ -172,6 +175,39 @@
      */
     initPrototype () {
         this.setIsDebugging(true);
+        if (SvPlatform.isBrowserPlatform()) {
+            this.setUserInterfaceClassName("SvWebUserInterface");
+        }
+    }
+
+    /**
+     * @description The app class a page runs: the one subclass of SvApp
+     * with no subclasses of its own, or null if there is none or more than
+     * one (then the page starts its app itself).
+     * @returns {Function|null}
+     * @category Lifecycle
+     */
+    static loadedAppClass () {
+        const leaves = SvApp.descendantClasses().filter(aClass => aClass.childClasses().size === 0);
+        return leaves.length === 1 ? leaves[0] : null;
+    }
+
+    /**
+     * @description Runs the loaded app, if there is exactly one: called by
+     * the boot loader in a browser once every resource is loaded, so a web
+     * app needs no start script. Running is idempotent, so an app that also
+     * starts itself is not run twice.
+     * @returns {Promise<SvApp|null>}
+     * @category Lifecycle
+     */
+    static async asyncRunLoadedApp () {
+        const appClass = this.loadedAppClass();
+        if (!appClass) {
+            return null;
+        }
+        const app = appClass.shared();
+        await app.run();
+        return app;
     }
 
     /**
@@ -506,7 +542,6 @@
             await this.openStore();
         }
         this.setModel(this.store().rootObject());
-        this.model().setApp(this);
         this.bootPerfMark("storeOpened");
         try {
             // instantiated vs stored: the direct measure of lazy-slot adoption.
@@ -616,6 +651,58 @@
         if (SvGlobals.has("SvLongTaskMonitor")) {
             SvLongTaskMonitor.shared().startIfSupported();
         }
+        this.warnIfStorageIsMemoryOnly();
+    }
+
+    /**
+     * @description Warns the user, once, in the notice bar, when this
+     * device keeps nothing: the browser offers no local storage (Safari in
+     * Lockdown Mode has no IndexedDB), so the stores fell back to memory
+     * (SvStorageFolder). The app works, but nothing stays on this device
+     * between visits, which went unnoticed with only a console line.
+     * @category Storage
+     */
+    warnIfStorageIsMemoryOnly () {
+        if (!this.shouldWarnStorageIsMemoryOnly()) {
+            return this;
+        }
+        const notice = SvNotice.idMessage("storageUnavailable", this.storageUnavailableMessage());
+        notice.setDismissAction(SvNoticeAction.labelTargetMethod("", this, "didDismissStorageWarning"));
+        this.notices().show(notice);
+        return this;
+    }
+
+    /**
+     * @description Whether to warn: storage is memory-only, it was not
+     * asked for (memoryOnly=1, for trying things out), and the warning was
+     * not closed before. Closing it is remembered as a device value
+     * (localStorage, which Lockdown Mode may still allow; if not, the
+     * warning shows once per visit).
+     * @returns {Boolean}
+     * @category Storage
+     */
+    shouldWarnStorageIsMemoryOnly () {
+        return SvStorageFolder.usesMemory() &&
+            !SvStorageFolder.isMemoryOnlyRequested() &&
+            this.userInterface().deviceValue("storageWarningDismissed") !== true;
+    }
+
+    /**
+     * @description The warning's text. About this device only: an app that
+     * also saves elsewhere (to an account) overrides this to say so.
+     * @returns {String}
+     * @category Storage
+     */
+    storageUnavailableMessage () {
+        return "Local storage is turned off in this browser (Safari’s Lockdown Mode does this), so nothing is kept on this device between visits.";
+    }
+
+    /**
+     * @description The warning was closed: don't show it again here.
+     * @category Storage
+     */
+    didDismissStorageWarning () {
+        this.userInterface().setDeviceValue("storageWarningDismissed", true);
     }
 
     // --- user interface readiness ---

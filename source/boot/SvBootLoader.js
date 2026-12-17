@@ -8,8 +8,8 @@
  * @extends Object
  * @description Manages the loading of JavaScript files in a specific order during the boot process.
  * Files are loaded in parallel and then evaluated sequentially.
- 
- 
+
+
  */
 
 
@@ -189,6 +189,20 @@ class SvBootLoader extends Object {
         await StrvctFile.asyncLoadAndSequentiallyEvalPaths(this.fullPaths());
         SvBootPerf.mark("bootFilesEvaled");
         await SvResourceManager.shared().setupAndRun();
+        this.runLoadedAppIfBrowser();
+    }
+
+    /**
+     * @description In a browser, runs the page's app (the one SvApp subclass
+     * loaded; see SvApp.asyncRunLoadedApp), so a web app needs no start
+     * script. Not awaited: boot is done once the resources are loaded, and
+     * the app reports its own progress. A headless host starts its app
+     * itself, and tests that boot an app's classes do not start it.
+     */
+    static runLoadedAppIfBrowser () {
+        if (SvPlatform.isBrowserPlatform() && SvGlobals.has("SvApp")) {
+            SvGlobals.get("SvApp").asyncRunLoadedApp();
+        }
     }
 
 }

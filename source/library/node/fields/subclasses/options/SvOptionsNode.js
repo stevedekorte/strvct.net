@@ -111,6 +111,30 @@
             slot.setDuplicateOp("copyValue");
             slot.setSlotType("Function");
         }
+
+        /**
+         * @member {string} childrenLayout - how the options are laid out,
+         * answered as nodeChildrenLayout: "column" (a list, the default) or
+         * "grid" (cells; Plans/Calendar Views). Configuration, not stored.
+         */
+        {
+            const slot = this.newSlot("childrenLayout", "column");
+            slot.setShouldStoreSlot(false);
+            slot.setDuplicateOp("copyValue");
+            slot.setSlotType("String");
+        }
+
+        /**
+         * @member {number} childrenGridColumnCount - in a grid, how many
+         * options a row holds, answered as nodeChildrenGridColumnCount
+         * (0: as many as fit). Configuration, not stored.
+         */
+        {
+            const slot = this.newSlot("childrenGridColumnCount", 0);
+            slot.setShouldStoreSlot(false);
+            slot.setDuplicateOp("copyValue");
+            slot.setSlotType("Number");
+        }
     }
 
     /**
@@ -138,6 +162,65 @@
         this.setNodeCanNavInto(true);
         this.setNoteIconName("right-arrow");
         this.setSubnodeProto(SvOptionNode);
+    }
+
+    // --- layout (Plans/Calendar Views) ---
+
+    /**
+     * @description How the options are laid out: the childrenLayout slot.
+     * @returns {String}
+     * @category Layout
+     */
+    nodeChildrenLayout () {
+        return this.childrenLayout();
+    }
+
+    /**
+     * @description In a grid, how many options a row holds.
+     * @returns {Number}
+     * @category Layout
+     */
+    nodeChildrenGridColumnCount () {
+        return this.childrenGridColumnCount();
+    }
+
+    /**
+     * @description The options' container is a listbox (its tiles are
+     * options).
+     * @returns {String}
+     * @category Accessibility
+     */
+    nodeChildrenAriaRole () {
+        return "listbox";
+    }
+
+    /**
+     * @description Whether an item is a label among the options (never a
+     * value): see SvOptionNode.isLabelOnly.
+     * @param {*} item - an item, or a plain value
+     * @returns {Boolean}
+     * @category Valid Items
+     */
+    isLabelOnlyItem (item) {
+        return Type.isDictionary(item) && item.isLabelOnly === true;
+    }
+
+    /**
+     * @description Whether every option may be unpicked, leaving no pick: a
+     * second tap on the pick clears it. Always with multiple picks; with one,
+     * only if the slot it sets accepts null. Otherwise the cleared value
+     * would be null, which the slot replaces with its initial value (a second
+     * tap on the 22nd chose the 15th), so the pick stays. A target that is a
+     * method, not a slot, decides itself.
+     * @returns {Boolean}
+     * @category Picks
+     */
+    allowsNoPick () {
+        if (this.allowsMultiplePicks()) {
+            return true;
+        }
+        const slot = this.targetSlot();
+        return slot ? slot.allowsNullValue() : true;
     }
 
     /**
@@ -207,7 +290,7 @@
         */
         const pickedItems = this.pickedItems();
         if (pickedItems.length === 0) {
-            return "No Selection";
+            return "No selection";
         }
 
         return pickedItems.map(item => item.label).join("\n");
@@ -455,15 +538,15 @@
 
     prepareToAccess () {
         super.prepareToAccess();
-        // Re-evaluate a closure-backed options field each time it is accessed so
-        // it self-heals when its (possibly async) source populates after the
-        // first build. This is a no-op unless the computed items actually
-        // differ from the last synced set (see validItemsMatch + setupSubnodes),
-        // so it no longer causes the rebuild churn that previously required this
-        // block to be disabled.
-        if (this.validItemsClosure()) {
-            this.setupSubnodes();
-        }
+        // Each time the options are shown, bring them up to date: a closure's
+        // items may have changed (an async source that populated after the
+        // first build), and the target's value may have changed without a
+        // notification this field hears (a slot without syncsToView set by an
+        // AI patch, another player, or code), which left the old pick filled
+        // while the summary showed the new value. setupSubnodes rebuilds only
+        // when the items differ and otherwise just moves the picks, so this
+        // is cheap and causes no rebuild churn.
+        this.setupSubnodes();
         return this;
     }
 
@@ -472,7 +555,7 @@
      * @returns {Array} An array of valid values.
      */
     computedValidValues () {
-        return this.computedValidItems().map(item => item.value);
+        return this.computedValidItems().filter(item => !this.isLabelOnlyItem(item)).map(item => this.itemForValue(item).value);
     }
 
     /**
@@ -590,6 +673,9 @@
             if (a.value !== b.value || a.label !== b.label || a.subtitle !== b.subtitle) {
                 return false;
             }
+            if (!!a.isLabelOnly !== !!b.isLabelOnly || !!a.spansGridRow !== !!b.spansGridRow) {
+                return false;
+            }
         }
         return true;
     }
@@ -643,8 +729,7 @@
      * @returns {boolean} True if the value is valid.
      */
     isValidValue (value) {
-        const validItems = this.computedValidItems();
-        const validValues = validItems.map(item => item.value);
+        const validValues = this.computedValidValues();
 
         if (this.allowsMultiplePicks()) {
             if (!Type.isArray(value)) {
@@ -682,8 +767,9 @@
         if (this.allowsMultiplePicks()) {
             return []; // Empty array for multi-pick
         } else {
-            // First valid value for single-pick
-            return validItems.length > 0 ? validItems.first().value : null;
+            // First valid value for single-pick (a label is not a value)
+            const pickable = validItems.filter(item => !this.isLabelOnlyItem(item));
+            return pickable.length > 0 ? this.itemForValue(pickable.first()).value : null;
         }
     }
 
@@ -691,7 +777,7 @@
         // Sync UI to reflect target value without triggering updates back to target
         this.leafSubnodes().forEach(sn => {
             // Use justSetIsPicked to update UI without triggering didToggleOption
-            sn.justSetIsPicked(this.targetHasPick(sn.value()));
+            sn.justSetIsPicked(!sn.nodeIsLabelOnly() && this.targetHasPick(sn.value()));
             // Manually trigger UI update
             sn.didUpdateNodeIfInitialized();
         });
@@ -711,11 +797,23 @@
     }
 
     /**
-     * @description Sets up the subnodes.
+     * @description Sets up the subnodes: builds the option nodes when there
+     * are none or the items changed, and otherwise only moves the picks, so
+     * the option nodes (and their tiles, and keyboard focus) stay the same
+     * objects when the value changes (Plans/Calendar Views).
      * @returns {SvOptionsNode} The current instance.
      */
     setupSubnodes () {
-        if (this.needsSyncToSubnodes()) {
+        if (!this.target() || !this.computedValidItems()) {
+            return this;
+        }
+        if (this.subnodes().length > 0 && this.validItemsMatch()) {
+            if (!this.picksMatch()) {
+                this.syncPicksToSubnodes();
+            }
+            return this;
+        }
+        if (this.subnodes().length === 0 || this.needsSyncToSubnodes()) {
             // Prevent notifications during setup
             this._isSettingUpSubnodes = true;
 

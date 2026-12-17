@@ -13,7 +13,8 @@
       "items": [
         "Local Object Pools",
         "Cloud Object Pools",
-        "Local and Cloud Blob Storage"
+        "Local and Cloud Blob Storage",
+        "Records Protocol"
       ]
     }
   ]

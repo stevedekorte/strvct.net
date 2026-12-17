@@ -1,5 +1,6 @@
 [
     "SvConversationMessageDelegateProtocol.js",
+    "SvToolKitConversationProtocol.js",
     "ImageEditor/_imports.json",
     "Requests/_imports.json",
     "Vision/_imports.json",

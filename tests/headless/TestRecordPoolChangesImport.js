@@ -119,7 +119,7 @@ async function main () {
 
     // the writing device: a session with a chat of six messages, committed (v1)
     const store = SvLocalRecordStore.clone().useMemoryMap();
-    const pool = SvPersistentObjectPool.clone();
+    const pool = SvPersistentObjectPool.newShared();
     pool.setName("TestRecordPoolChangesImport");
     pool.setRecordStore(store);
     await pool.promiseOpen();

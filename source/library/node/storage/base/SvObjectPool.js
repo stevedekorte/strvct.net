@@ -193,6 +193,11 @@
             slot.setDescription("windowed elements detached from their collection whose rows are not deleted yet — a window load skips them");
         }
         {
+            const slot = this.newSlot("isClosing", false);
+            slot.setSlotType("Boolean");
+            slot.setDescription("promiseClose is under way: no new row deletion starts (one queued behind the close's own would reach a closed store); the close deletes what was pending");
+        }
+        {
             const slot = this.newSlot("isReplica", false);
             slot.setSlotType("Boolean");
             slot.setDescription("a replica: a read-only copy of a hosted document's projection — it loads each class's replicaClass() and never stores local changes (SvObjectPool_replica)");
@@ -385,7 +390,7 @@
         this.setLoadingPids(new Set());
         this.setLastSyncTime(null);
         this.setMarkedSet(null);
-        this.setBlobPool(SvBlobPool.clone());
+        this.setBlobPool(SvBlobPool.shared()); // a singleton: every pool in a store shares it, and the home pool opens it
         this.setNodeStoreDidOpenNote(this.newNoteNamed("nodeStoreDidOpen"));
         this.setIsDebugging(false);
         return this;
@@ -464,12 +469,20 @@
 
     /**
      * @description Opens the blob pool under this pool's blob database name.
+     * The blob pool is shared, so it may be open already: under this name it
+     * stays as it is; under another (a store opened before this one) it is
+     * closed and reopened here. Renaming it while open left it on the other
+     * store's database under this one's name.
      * @returns {Promise}
      * @category Blobs
      */
     async asyncOpenBlobPool () {
-        this.blobPool().setName(this.blobPoolName());
-        await this.blobPool().asyncOpen();
+        const blobPool = this.blobPool();
+        if (blobPool.isOpen() && blobPool.name() !== this.blobPoolName()) {
+            await blobPool.close();
+        }
+        blobPool.setName(this.blobPoolName());
+        await blobPool.asyncOpen();
     }
 
     /**
@@ -487,11 +500,19 @@
     async promiseClose () {
         SvSyncScheduler.shared().unscheduleTargetAndMethod(this, "commitStoreDirtyObjects");
         SvSyncScheduler.shared().unscheduleTargetAndMethod(this, "asyncCollectBlobs");
-        if (this.ownsRecordStore() && this.recordStore().isOpen()) {
-            this.recordStore().close(); // synchronous in indexeddb; child pools share it
-        }
-        if (this.isHomePool() && this.blobPool().isOpen()) {
-            await this.blobPool().close(); // child pools share it; the home pool owns it
+        this.setIsClosing(true);
+        try {
+            if (this.recordStore().isOpen()) {
+                await this.asyncDeleteLeavingWindowedRows(); // removed elements whose rows were to go on a later tick
+            }
+            if (this.ownsRecordStore() && this.recordStore().isOpen()) {
+                this.recordStore().close(); // synchronous in indexeddb; child pools share it
+            }
+            if (this.isHomePool() && this.blobPool().isOpen()) {
+                await this.blobPool().close(); // child pools share it; the home pool owns it
+            }
+        } finally {
+            this.setIsClosing(false);
         }
         this._hasOpened = false;
     }

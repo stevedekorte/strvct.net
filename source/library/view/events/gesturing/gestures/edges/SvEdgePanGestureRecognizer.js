@@ -62,24 +62,40 @@
     }
 
     /**
-     * @description Checks if the gesture is ready to begin.
-     * @returns {boolean} True if the gesture is ready to begin, false otherwise.
+     * @description Whether a press may become this gesture: the finger count
+     * only. Whether it began near the edge needs the view's frame, and
+     * measuring that on every press forced a layout per click (a click
+     * changes classes just before); most presses are clicks, which never
+     * move. So the edge is checked on the first move, in attemptBegin.
+     * @returns {boolean}
      * @category Gesture Recognition
      */
     isReadyToBegin () {
-        return this.hasOkFingerCount() &&
-            this.distanceFromEdge() <= this.maxStartDistance();
+        return this.hasOkFingerCount();
     }
 
     /**
-     * @description Calculates the distance from the specified edge.
-     * @returns {number} The distance from the edge.
-     * @category Calculation
+     * @description Begins the gesture if the press began near the edge;
+     * otherwise stops following this press.
+     * @category Gesture Control
      */
-    distanceFromEdge () {
-        const name = this.edgeName();
-        const d = this.currentEdgeDistances()[name];
-        return d;
+    attemptBegin () {
+        if (!this.didPressNearEdge()) {
+            this.didFinish();
+            return;
+        }
+        super.attemptBegin();
+    }
+
+    /**
+     * @description Whether the press began within maxStartDistance of the
+     * edge, measured from where it went down (not where it is now).
+     * @returns {boolean}
+     * @category Gesture Recognition
+     */
+    didPressNearEdge () {
+        const downPoints = this.pointsForEvent(this.downEvent());
+        return this.edgeDistancesForPoints(downPoints)[this.edgeName()] <= this.maxStartDistance();
     }
 
     /**
@@ -92,24 +108,21 @@
     }
 
     /**
-     * @description Calculates the current distances from all edges.
-     * @returns {Object} An object containing distances from all edges.
+     * @description The distances of points from each edge of the view
+     * target: for each edge, the farthest point's, so every finger must be
+     * near it.
+     * @param {Array<SvPoint>} points - in document coordinates
+     * @returns {Object} top, bottom, left and right distances
      * @category Calculation
      */
-    currentEdgeDistances () {
+    edgeDistancesForPoints (points) {
         const max = this.maxEdgeDistance();
-        const points = this.allPoints(); // event points are in document coordinates
         const vt = this.viewTarget();
-
         if (!vt) {
             this.logDebug(" missing viewTarget");
-            return max;
+            return { top: max, bottom: max, left: max, right: max };
         }
-
         const f = vt.frameInDocument();
-
-        // use maxValue to make sure all fingers are close to the edge
-
         return {
             top: points.maxValue(p => Math.abs(f.top() - p.y()), max),
             bottom: points.maxValue(p => Math.abs(f.bottom() - p.y()), max),

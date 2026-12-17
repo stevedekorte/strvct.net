@@ -28,6 +28,12 @@
             slot.setSlotType("SvNoticeBarView");
             slot.setAllowsNullValue(true);
         }
+        {
+            const slot = this.newSlot("browser", null); // the column browser showing the model (setupBrowser)
+            slot.setSlotType("SvBrowserView");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+        }
     }
 
     init () {
@@ -47,12 +53,52 @@
         if (typeof SvWebBrowserWindow !== "undefined" && !SvWebBrowserWindow.shared().isOnline()) {
             this.app().onAppDidGoOffline();
         }
+        this.closeLoadingViewWhenReady();
         return this;
     }
 
     async setup () {
         this.setupLifecycleListeners();
+        this.setupBrowser();
         return this;
+    }
+
+    /**
+     * @description Shows the model in a column browser filling the page. An
+     * app with more to show (overlays, its own first navigation) overrides
+     * this.
+     * @returns {SvWebUserInterface}
+     * @category Views
+     */
+    setupBrowser () {
+        const browser = SvBrowserView.clone();
+        this.setBrowser(browser);
+        browser.setNode(this.app().model());
+        browser.syncFromNode();
+        this.documentBodyView().addSubview(browser);
+        return this;
+    }
+
+    /**
+     * @description Closes the boot loading view once the app has finished
+     * initializing. An app that closes it later (after its first navigation
+     * renders, say) overrides this.
+     * @category Views
+     */
+    closeLoadingViewWhenReady () {
+        this.asyncCloseLoadingView();
+    }
+
+    /**
+     * @description Closes the boot loading view after the next render, so
+     * the first view is painted before the view is closed.
+     * @returns {Promise}
+     * @category Views
+     */
+    async asyncCloseLoadingView () {
+        await SvPlatform.asyncWaitForNextRender();
+        SvResourceManager.shared().updateBar();
+        await SvBootLoadingView.shared().asyncClose();
     }
 
     /**
@@ -102,6 +148,15 @@
     }
 
     /**
+     * @description The text selection changed: keep it inside the tile it
+     * began in (SvSelectionBoundary), so it never spans tiles or columns.
+     * @category Selection
+     */
+    onDocumentSelectionChange (/*event*/) {
+        SvSelectionBoundary.contain(document.getSelection());
+    }
+
+    /**
      * @description visibilitychange → suspend when the tab is hidden; when it
      * becomes visible again, announce onAppDidBecomeActive (environment-
      * agnostic name — models may observe it, e.g. to clear attention state,
@@ -118,6 +173,26 @@
         } else if (document.visibilityState === "visible") {
             SvNotificationCenter.shared().newNote().setSender(this).setName("onAppDidBecomeActive").post();
         }
+    }
+
+    /**
+     * @description The view of the document's body, which the UI's top-level
+     * views (the browser, the notice bar) are added to.
+     * @returns {SvDomView}
+     * @category Views
+     */
+    documentBodyView () {
+        return this.mainWindow().documentBody();
+    }
+
+    /**
+     * @description The browser window the UI runs in. SvPanelView asks for
+     * it to open a panel, so a web UI without it could not show alerts.
+     * @returns {SvWebBrowserWindow}
+     * @category Views
+     */
+    mainWindow () {
+        return SvWebBrowserWindow.shared();
     }
 
     // --- notices ---

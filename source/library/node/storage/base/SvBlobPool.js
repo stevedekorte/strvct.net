@@ -94,18 +94,6 @@
             const slot = this.newSlot("isOpen", false);
             slot.setSlotType("Boolean");
         }
-
-        // activeReadsMap (hash -> promise)
-        {
-            const slot = this.newSlot("activeReadsMap", null);
-            slot.setFinalInitProto(Map);
-        }
-
-        // activeWritesMap (hash -> promise)
-        {
-            const slot = this.newSlot("activeWritesMap", null);
-            slot.setFinalInitProto(Map);
-        }
     }
 
     /**
@@ -214,72 +202,60 @@
     async asyncStoreBlob (blob, customMetadata = {}) {
         this.assertOpen();
         assert(Type.isBlob(blob), "Must be a Blob");
-
-        // Convert Blob to ArrayBuffer for storage
         const arrayBuffer = await blob.asyncToArrayBuffer();
-
-        // Compute hash (used directly as storage key)
-        const hash = await arrayBuffer.asyncHexSha256();
-
-        if (this.activeReadsMap().has(hash)) {
-            await this.activeReadsMap().get(hash);
+        const hash = await arrayBuffer.asyncHexSha256(); // the storage key
+        const read = this.existingSharedPromiseNamed(this.readPromiseName(hash));
+        if (read) {
+            await read.catch(() => null); // let a read of the same key finish first; its failure is its callers'
         }
+        const metadata = this.metadataForBlob(blob, arrayBuffer, customMetadata);
+        await this.inFlightPromiseNamed("store " + hash, () => this.asyncJustStoreBuffer(hash, arrayBuffer, metadata));
+        this.activeBlobs().set(hash, blob); // cache it for future access
+        return hash;
+    }
 
-        if (this.activeWritesMap().has(hash)) {
-            return await this.activeWritesMap().get(hash);
-        }
+    /**
+     * @description The metadata stored beside a blob's bytes.
+     * @param {Blob} blob
+     * @param {ArrayBuffer} arrayBuffer - the blob's bytes
+     * @param {Object} customMetadata
+     * @returns {Object}
+     * @category Storage
+     */
+    metadataForBlob (blob, arrayBuffer, customMetadata) {
+        return {
+            contentType: blob.type || "application/octet-stream",
+            size: arrayBuffer.byteLength,
+            timeCreated: new Date().toISOString(),
+            customMetadata: customMetadata
+        };
+    }
 
-        const writePromise = Promise.clone();
-        this.activeWritesMap().set(hash, writePromise);
-
+    /**
+     * @description Writes a blob's bytes and metadata under its hash, unless
+     * they are already there (deduplication). Stores of the same hash share
+     * one run (asyncStoreBlob).
+     * @async
+     * @param {String} hash
+     * @param {ArrayBuffer} arrayBuffer
+     * @param {Object} metadata
+     * @returns {Promise<String>} the hash
+     * @category Storage
+     */
+    async asyncJustStoreBuffer (hash, arrayBuffer, metadata) {
         try {
             this.logDebug(() => `Storing blob with hash ${hash.substring(0, 8)}... (${arrayBuffer.byteLength} bytes)`);
-
-            // Check if already stored (deduplication)
             if (await this.idb().promiseHasKey(hash)) {
                 this.logDebug(() => `Blob ${hash.substring(0, 8)}... already exists (deduplicated)`);
-                // Cache the blob for future access
-                this.activeBlobs().set(hash, blob);
                 return hash;
             }
-
-            // Create metadata
-            const metadata = {
-                contentType: blob.type || "application/octet-stream",
-                size: arrayBuffer.byteLength,
-                timeCreated: new Date().toISOString(),
-                customMetadata: customMetadata
-            };
-
-            // Store ArrayBuffer at hash key
             await this.idb().promiseAtPut(hash, arrayBuffer);
-
-            // Store metadata at hash:meta key (as JSON string)
-            const metaKey = this.metadataKeyForHash(hash);
-            await this.idb().promiseAtPut(metaKey, JSON.stringify(metadata));
+            await this.idb().promiseAtPut(this.metadataKeyForHash(hash), JSON.stringify(metadata));
             console.log(this.logPrefix() + "stored blob " + hash.substring(0, 12) + "... (" + arrayBuffer.byteLength + " bytes)");
-
-            // Cache the blob for future access
-            this.activeBlobs().set(hash, blob);
             return hash;
         } catch (error) {
             console.error(`Error storing blob ${hash.substring(0, 8)}...: ${error.message}`);
-            // Reject the shared promise so concurrent/later stores awaiting this
-            // hash observe the failure (before the finally's resolve-if-pending,
-            // which then no-ops on the now-settled promise).
-            writePromise.callRejectFuncIfPending(error);
             throw error;
-        } finally {
-            // Single cleanup for EVERY exit — the deduplication return, the
-            // normal-store return, and the error throw. Clear the in-flight
-            // entry and settle the shared promise so a store of the same hash
-            // that is awaiting this promise can never hang. The deduplication
-            // branch previously returned WITHOUT this cleanup, leaking a pending
-            // promise that poisoned the hash for the lifetime of the pool: every
-            // subsequent store of that content awaited a promise that would
-            // never settle.
-            this.activeWritesMap().delete(hash);
-            writePromise.callResolveFuncIfPending(hash);
         }
     }
 
@@ -293,70 +269,69 @@
     async asyncGetBlob (hash) {
         this.assertOpen();
         assert(typeof hash === "string", "Hash must be a string");
-
         this.logDebug(() => `Getting blob ${hash.substring(0, 8)}...`);
-
-        // Check cache first
         const cachedBlob = this.getCachedBlob(hash);
         if (cachedBlob) {
             this.logDebug(() => `Blob ${hash.substring(0, 8)}... found in activeBlobs`);
             return cachedBlob;
         }
+        return this.inFlightPromiseNamed(this.readPromiseName(hash), () => this.asyncJustReadBlob(hash));
+    }
 
-        if (this.activeReadsMap().has(hash)) {
-            return this.activeReadsMap().get(hash);
-        }
+    /**
+     * @description The name reads of a hash share their run under.
+     * @param {String} hash
+     * @returns {String}
+     * @category Storage
+     */
+    readPromiseName (hash) {
+        return "read " + hash;
+    }
 
-        const readPromise = Promise.clone();
-        this.activeReadsMap().set(hash, readPromise);
-
+    /**
+     * @description Reads a blob from the database and caches it. Reads of
+     * the same hash share one run (asyncGetBlob).
+     * @async
+     * @param {String} hash
+     * @returns {Promise<Blob|null>} the blob, or null if it is missing or
+     * not in the stored format
+     * @category Storage
+     */
+    async asyncJustReadBlob (hash) {
         try {
-            // Load ArrayBuffer from database
             const arrayBuffer = await this.idb().promiseAt(hash);
-
-            if (!arrayBuffer) {
-                this.logDebug(() => `Blob ${hash.substring(0, 8)}... not found`);
-                this.activeReadsMap().delete(hash);
-                readPromise.callResolveFunc(null);
-                return null;
-            }
-
-            // ArrayBuffer should always be an ArrayBuffer in the new format
             if (!(arrayBuffer instanceof ArrayBuffer)) {
-                this.logDebug(() => `Blob ${hash.substring(0, 8)}... has invalid format (not ArrayBuffer)`);
-                this.activeReadsMap().delete(hash);
-                readPromise.callResolveFunc(null);
+                this.logDebug(() => `Blob ${hash.substring(0, 8)}... ${arrayBuffer ? "has invalid format (not ArrayBuffer)" : "not found"}`);
                 return null;
             }
-
-            // Try to load metadata
-            let contentType = "application/octet-stream"; // we'll override if we find content type in metadata
-            const metaKey = this.metadataKeyForHash(hash);
-            const metadataJson = await this.idb().promiseAt(metaKey);
-
-            if (metadataJson) {
-                try {
-                    const metadata = JSON.parse(metadataJson);
-                    contentType = metadata.contentType || contentType;
-                    this.logDebug(() => `Blob ${hash.substring(0, 8)}... loaded with metadata (${arrayBuffer.byteLength} bytes, ${contentType})`);
-                } catch (parseError) {
-                    this.logDebug(() => `Blob ${hash.substring(0, 8)}... metadata parse error: ${parseError.message}, using defaults`);
-                }
-            } else {
-                this.logDebug(() => `Blob ${hash.substring(0, 8)}... loaded without metadata (${arrayBuffer.byteLength} bytes)`);
-            }
-
-            // Convert ArrayBuffer to Blob and cache it
-            const blob = new Blob([arrayBuffer], { type: contentType });
+            const blob = new Blob([arrayBuffer], { type: await this.asyncContentTypeForHash(hash) });
             this.activeBlobs().set(hash, blob);
-            this.activeReadsMap().delete(hash);
-            readPromise.callResolveFunc(blob);
             return blob;
         } catch (error) {
             console.error(`Error getting blob ${hash.substring(0, 8)}...: ${error.message}`);
-            this.activeReadsMap().delete(hash);
-            readPromise.callRejectFunc(error);
             throw error;
+        }
+    }
+
+    /**
+     * @description A stored blob's content type, from its metadata, or
+     * "application/octet-stream" without (or with unreadable) metadata.
+     * @async
+     * @param {String} hash
+     * @returns {Promise<String>}
+     * @category Storage
+     */
+    async asyncContentTypeForHash (hash) {
+        const fallback = "application/octet-stream";
+        const metadataJson = await this.idb().promiseAt(this.metadataKeyForHash(hash));
+        if (!metadataJson) {
+            return fallback;
+        }
+        try {
+            return JSON.parse(metadataJson).contentType || fallback;
+        } catch (parseError) {
+            this.logDebug(() => `Blob ${hash.substring(0, 8)}... metadata parse error: ${parseError.message}, using defaults`);
+            return fallback;
         }
     }
 

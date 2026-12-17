@@ -96,7 +96,7 @@
         parts.push(`
 
 Notes: The tool definitions below describe the available tools and their behaviors. Each definition includes:
- - "parameters": The schema for what you should send in your tool call (this is what goes in your tool call's "parameters" field)
+ - "parameters": The schema for what you should send in your tool call (this is what goes in your tool call's "parameters" field). Send every parameter in its "required" list; the others may be left out. A call that leaves out a required parameter, or names one the schema does not list, is refused without running.
  - "returns": A JSON Schema describing what the tool sends back in its result's "result" field (for your reference only)
  - "isSilentSuccess": Whether the tool sends a result on success (for your reference only)
  - "isSilentError": Whether the tool sends a result on error (for your reference only)

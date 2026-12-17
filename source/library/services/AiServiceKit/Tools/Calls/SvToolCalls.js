@@ -42,13 +42,6 @@
         this.setNoteIconName(null);
     }
 
-    howToMakeToolCallsPrompt () {
-    // TODO: make tag name configurable
-
-        // load HowToMakeToolCallsPrompt.txt;
-        throw new Error("Not implemented");
-    }
-
     assertHasAssistantToolKit () {
         const assistantToolKit = this.assistantToolKit();
         if (!assistantToolKit) {
@@ -75,15 +68,19 @@
 
         toolCall.handleCallString(innerTagString);
 
-        if (toolCall.toolName()) { // might not have one if there's a parse error
+        if (toolCall.toolName()) { // a parse error may still have read the name
             const toolDef = this.toolDefinitionWithName(toolCall.toolName());
-            assert(toolDef, this.logPrefix() + ".handleToolCallTagFromMessage() - Tool definition not found for tool call: " + toolCall.toolName());
-            toolDef.assertMethodExists();
-            // this.toolCall().reportErrorToAssistant(new Error("Tool definition not found for tool call: " + toolCall.toolName()));
-            toolCall.setToolDefinition(toolDef);
+            if (toolDef) {
+                toolDef.assertMethodExists();
+                toolCall.setToolDefinition(toolDef);
+            } else if (!toolCall.hasError()) {
+                toolCall.handleCallError(this.unknownToolError(toolCall.toolName()));
+            }
         }
 
-        toolCall.assertValidCall();
+        if (!toolCall.hasError()) {
+            toolCall.assertValidCall();
+        }
 
         if (!toolCall.hasError()) {
             // callId collision — the model reused an id (numbering slip or a
@@ -122,6 +119,20 @@
         // results should create a message to respond to the tool call
         // but how do we pool these together and send them as a single message?
         return toolCall;
+    }
+
+    /**
+     * @description The error for a call naming a tool there is no definition
+     * for: it names the tool and lists the ones there are, so the AI can
+     * correct the call. (It used to throw from the tag handler, so the call
+     * never got a result.)
+     * @param {String} toolName
+     * @returns {Error}
+     * @category Tool Calls
+     */
+    unknownToolError (toolName) {
+        const names = this.assistantToolKit().toolDefinitions().toolDefinitions().map(def => def.name());
+        return new Error("there is no tool named '" + toolName + "'; this call was not run. The tools are: " + names.join(", ") + ".");
     }
 
     /**
@@ -308,14 +319,6 @@
 
     queuedCalls () {
         return this.subnodes().filter((toolCall) => toolCall.isQueued());
-    }
-
-    queuedOnCompletionCalls () {
-        return this.onCompletionCalls().filter((toolCall) => toolCall.isQueued());
-    }
-
-    onCompletionCalls () {
-        return this.subnodes().filter((toolCall) => toolCall.isOnCompletionTool());
     }
 
     removeCalls (subnodes) {

@@ -50,6 +50,7 @@
    */
     initPrototype () {
         this.addProtocol(SvConversationMessageDelegateProtocol); // its messages' delegate
+        this.addProtocol(SvToolKitConversationProtocol); // what its assistant tool kit asks of it
         this.setCanDelete(true);
         this.setNodeCanEditTitle(true);
         this.setTitle("Untitled");
@@ -156,6 +157,30 @@
      */
     onToolCallGateSettled (/*didSendMessage*/) {
         return this;
+    }
+
+    /**
+     * @description A note added to every tool-results message, or null.
+     * Subclasses add one (e.g. that the reply was already shown in full, so
+     * the model continues rather than repeats it).
+     * @returns {String|null}
+     * @category Tool calls
+     */
+    toolResultsNote () {
+        return null;
+    }
+
+    /**
+     * @description The largest result one tool call may send, in characters
+     * of its JSON (~4 per token). A result is re-sent with every request
+     * until its turn is filed away, so one unbounded read — a whole archive
+     * at full detail (633 KB, 2026-10-30) — doubles every later request's
+     * size and cost.
+     * @returns {Number}
+     * @category Tool calls
+     */
+    maxToolResultChars () {
+        return 64000;
     }
 
     /**

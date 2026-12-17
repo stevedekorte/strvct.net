@@ -48,9 +48,11 @@ bump in the app repo, in the same release — see "Important" at the end.
 node source/boot/index-builder/ImportsIndexer.js
 
 # Headless tests: rebuilds the index, then runs every tests/headless/Test*.js, one process each,
-# one at a time (they share LevelDB databases). Filter by name: `npm test -- Record Xhr`.
+# each with its own fresh local store (SV_LEVELDB_DIR), so runs from two sessions don't collide.
+# Filter by name: `npm test -- Record Xhr`. An app's tests: `npm test -- --dir=../../tests/headless`.
 npm test                       # or: just test
-node tests/headless/TestCategorySlots.js   # one test directly (index must be current)
+node tests/headless/TestCategorySlots.js   # one test directly (index must be current); it uses the
+                                           # shared data/leveldb/ unless SV_LEVELDB_DIR=$(mktemp -d)/
 
 # Lint (eslint.config.js; see Coding Style)
 npx eslint source tests

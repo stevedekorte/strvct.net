@@ -34,6 +34,17 @@
         // breadcrumb wrapper; the breadcrumb bar is now a view owned by SvBrowserView)
     }
 
+    /**
+     * @description The running app. The app owns the model, so the model
+     * keeps no reference to it; this is the one place it asks for the
+     * shared app.
+     * @returns {SvApp}
+     * @category App
+     */
+    app () {
+        return SvApp.shared();
+    }
+
     async afterAppDidInit () {
         return this;
     }

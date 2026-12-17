@@ -175,7 +175,7 @@ async function main () {
 
     // --- the host ---
     const hostStore = SvLocalRecordStore.clone().useMemoryMap();
-    const host = SvPersistentObjectPool.clone();
+    const host = SvPersistentObjectPool.newShared();
     host.setName("TestReplicaPoolHost");
     host.setRecordStore(hostStore);
     await host.promiseOpen();

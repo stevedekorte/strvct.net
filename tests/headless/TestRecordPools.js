@@ -99,7 +99,7 @@ function defineClasses () {
 }
 
 function newHomePool (store) {
-    const home = SvGlobals.get("SvPersistentObjectPool").clone();
+    const home = SvGlobals.get("SvPersistentObjectPool").newShared();
     home.setName("TestRecordPools");
     home.setRecordStore(store);
     return home;

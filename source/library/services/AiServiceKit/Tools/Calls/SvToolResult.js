@@ -191,8 +191,21 @@ See schema for the particular tool call (whose name is in the toolName property)
         return this.error();
     }
 
+    /**
+     * @description The result as the AI reads it: the archived fields, plus
+     * the extra message when there is one (what to fix and the schema after a
+     * parse error, or where a call should have been written). The slot is not
+     * archived, so a success carries no empty field for it; until 2026-12-14
+     * the extra message was never sent at all (a 2025-09 formatting commit
+     * turned its archiving off).
+     * @returns {String}
+     * @category Responding
+     */
     composeResponseString () {
         const json = this.jsonArchive();
+        if (this.extraMessage()) {
+            json.extraMessage = this.extraMessage();
+        }
         let content = JSON.stableStringifyWithStdOptions(json, null, 2);
         //content = "![CDATA[${" + content + "]]>";
         const tagName = this.thisClass().enclosingTagName();
@@ -208,25 +221,18 @@ See schema for the particular tool call (whose name is in the toolName property)
         return this.status() === "success";
     }
 
-    toolMethod () {
-        const toolCall = this.toolCall();
-        if (!toolCall) {
-            throw new Error("Tool result has no associated tool call");
-        }
-        const toolDefinition = toolCall.findToolDefinition();
-        if (toolDefinition === null) {
-            toolCall.findToolDefinition();
-            throw new Error(this.logPrefix() + ".toolMethod() - Tool definition not found for tool call: " + toolCall.toolName());
-        }
-        return toolDefinition.toolMethod();
-    }
-
+    /**
+     * @description Whether a success sends nothing: the call's option (an
+     * object message's own, or its tool's).
+     * @returns {Boolean}
+     * @category Responding
+     */
     isSilentSuccess () {
-        return this.toolMethod().isSilentSuccess();
+        return this.toolCall().isSilentSuccess();
     }
 
     isSilentError () {
-        return this.toolMethod().isSilentError();
+        return this.toolCall().isSilentError();
     }
 
     doesRequireResponse () {

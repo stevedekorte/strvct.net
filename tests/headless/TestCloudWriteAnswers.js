@@ -53,7 +53,7 @@ function fakeBackend (state) {
     return {
         callFunction: async (name, args) => {
             switch (name) {
-                case "records-limits": return {};
+                case "records-info": return { protocolVersion: 1, features: [], limits: {} };
                 case "records-open": return { pool: { root: { poolId: args.poolId, objectId: "r", scopeId: state.scopeId }, records: [], version: 1, callerCanWrite: state.says } };
                 case "records-changes": return { changes: { rows: [], tombstones: [], version: 1, reloadRequired: false, callerCanWrite: state.says } };
                 case "records-scope-roots": return { rows: [], callerCanWrite: state.says };

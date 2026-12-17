@@ -40,6 +40,7 @@
         this.addEventNameAndMethodName("freeze", "onDocumentFreeze"); // Document specific
         this.addEventNameAndMethodName("resume", "onDocumentResume"); // Document specific
         this.addEventNameAndMethodName("fullscreenerror", "onDocumentFullScreenError"); // Document specific
+        this.addEventNameAndMethodName("selectionchange", "onDocumentSelectionChange"); // the text selection moved (SvSelectionBoundary)
 
         // See: DOMElement requestFullscreen method
         //this.addEventNameAndMethodName("fullscreenchange", "onBrowserFullScreenChange"); // Document specific

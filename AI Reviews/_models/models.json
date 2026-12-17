@@ -12,10 +12,10 @@
         "why": "Anthropic calls Claude Fable 5.2, released November 9, 2026, its most capable generally available model and gives claude-fable-5-2 as its API ID; the more powerful Mythos 5.2 is restricted-access and not on this account's list."
     },
     "ChatGPT": {
-        "id": "gpt-6-astra",
-        "name": "GPT-6 Astra",
-        "source": "https://openai.com/index/gpt-6-astra/",
-        "why": "OpenAI calls GPT-6 Astra its most intelligent model and says it is available in the API; the newer GPT-6.1 Sol and Terra are cheaper tiers, and OpenAI says Sol only nearly matches Astra."
+        "id": "gpt-6.3-astra",
+        "name": "GPT-6.3 Astra",
+        "source": "https://help.openai.com/en/articles/9624314-model-release-notes",
+        "why": "OpenAI's December 11, 2026 release notes introduce GPT-6.3 Astra in the API under the ID gpt-6.3-astra for demanding coding, analysis and research work, and OpenAI calls it its new flagship and the successor to GPT-6.2 Astra."
     },
     "Grok": {
         "id": "grok-4.7",

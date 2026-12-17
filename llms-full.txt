@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-01 · 6a11b1f1
+Site build: STRVCT · 2026-12-15 · a6660e71
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -5491,6 +5491,7 @@ Three tiers: the in-memory model, local storage (a record store holding every ob
 - [Local Object Pools](Local%20Object%20Pools/index.html) — IndexedDB-backed persistence for domain object graphs using dirty tracking, the local record store (SvLocalRecordStore), and atomic event-loop commits.
 - [Cloud Object Pools](Cloud%20Object%20Pools/index.html) — Cloud persistence for object pools: one record per row, a version per pool, and an atomic commit protocol.
 - [Local and Cloud Blob Storage](Local%20and%20Cloud%20Blob%20Storage/index.html) — SHA-256 content-addressable binary asset storage for images, audio, video, and files.
+- [Records Protocol](Records%20Protocol/index.html) — The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
 
 
 ---
@@ -5675,15 +5676,9 @@ Edits are saved locally first at the end of the event loop. Sending them to the 
 
 ---
 
-## Staged Commits (`SvStagedRecordCommit`)
+## Commit Size
 
-For commits exceeding transaction limits (`maxOpsPerCommit()` 450 operations or 4 MB of payload), `SvStagedRecordCommit` stages the write:
-
-1. **Begin:** Reserves the next pool version via a compare-and-set operation.
-2. **Batch Writes:** Pushes row updates in sequential batches.
-3. **Finalize:** Commits the root row, version, and request receipt in a final transaction.
-
-While a stage is open, the pool answers **busy** to other readers/writers, and `SvCloudRecordStore` retries automatically (`busyRetryDelays`). If a stage is abandoned mid-way, the next access to the pool rolls back incomplete batches from saved pre-images.
+A commit is one server transaction. The server names the largest it takes (`maxOpsPerCommit`, `maxBytesPerCommit`) in `records-info`, and a larger one is refused. undreamedof.ai's server takes 6,000 operations and 16 MB, enough for a campaign in one commit. The routes, shapes, errors and versioning are on the Records Protocol page.
 
 ---
 
@@ -5709,9 +5704,8 @@ A pointer across pool boundaries is stored as `{ "**": poolId }`, naming the tar
 |---|---|
 | `SvObjectPool` | Manages live objects for a document; handles `asyncCommitToCloud` & `cloudChanges`. |
 | `SvLocalRecordStore` | Manages local IndexedDB rows (`inSyncVersionOfPool`, `asyncImportOpenedPool`). |
-| `SvCloudRecordStore` | Manages cloud record reads, commits, staged commits, and scope root listings. |
+| `SvCloudRecordStore` | Manages cloud record reads, commits, and scope root listings, over the Records Protocol. |
 | `SvMemoryRecordStore` | Reference implementation of the record store protocol for headless tests. |
-| `SvStagedRecordCommit` | Drives multi-batch commits for large payload transactions. |
 | `SvRecordRow` | Defines the serialized row shape and column constraints. |
 | `SvCloudFolder` | Manages document collections via root `parentId` references and scope listings. |
 | `SvOrderKey` | Generates fractional sort keys for document order in collections. |
@@ -5791,6 +5785,7 @@ Binary assets are stored using **Content-Addressable Storage (CAS)**:
 
 - [Local Object Pools](../Local%20Object%20Pools/index.html): Domain object graph persistence.
 - [Cloud Object Pools](../Cloud%20Object%20Pools/index.html): Cloud record synchronization.
+- [Records Protocol](../Records%20Protocol/index.html#blobs): the blob routes a server answers. strvct's own records server (`server/records`) stores blobs as files by their hash, and `SvRecordsServerFsBackend` points `SvFsClient` at it.
 
 
 ---
@@ -6013,6 +6008,205 @@ When refactoring domain class names in code, existing stored records contain the
 
 ---
 
+<!-- Page: docs/Persistence/Records Protocol -->
+Source: /docs/Persistence/Records%20Protocol/
+
+# Records Protocol
+
+The routes a records server answers, so SvCloudRecordStore can sync object pools with it.
+
+`SvCloudRecordStore` syncs object pools as records through a small server protocol. This page is that protocol as it stands: the routes, the shapes they take and answer, the errors, the limits and how the protocol is versioned. A server that answers it the way this page says can back a strvct app's cloud records. Its executable form is the conformance suite, `server/records/conformance` (see `server/records/README.md`): any server can be run against it.
+
+**Version 1.** Two servers answer it, both on the core in strvct's `server/records`: undreamedof.ai's (Firebase Functions, on that core's Spanner storage), and strvct's reference server (SQLite, plain HTTP; see its README). The client side is `SvCloudRecordStore`, reaching either through a backend: `SvRecordsHttpBackend` posts to strvct's server.
+
+## Transport
+
+The client calls `backend.callFunction(name, args)`: a route name and a JSON object, answered by a JSON object or a thrown error. The protocol says nothing about how a backend reaches its server. undreamedof.ai posts to `/api/nodes/<name>`; strvct's server takes `POST /records/<name>`, and answers a refusal as `{ error, code }` with the HTTP status below.
+
+Every route needs a signed-in caller. The server decides who the caller is (a Firebase ID token, a JWT, one local user) and what they may read and write. The client never restates those rules; it reads them from the answers (`callerCanWrite`).
+
+## Pools, rows and scopes
+
+- **A pool** is one document: a graph of records reachable from its root record. Its id is `poolId`. A pool id may be scoped, `"<scopeId>:<localId>"`, so that pools are unique globally while each keeps its local id. The **root record**'s `objectId` is the pool's local id (the whole id when it is not scoped).
+- **A pool has a version**, an integer the server owns. A new pool is at 0 until its first commit makes it 1, and every commit adds 1.
+- **A scope** is the sharing boundary. Every pool belongs to exactly one, and who may read or write it is decided per scope. A scope's members, and their roles, are the server's business, not the protocol's.
+- **Placement**: a row may be placed under a parent by `parentId` and `orderKey`, which are set together or not at all. A pool's root row placed under a folder is how a folder holds documents. A folder is itself a pool with one row, and its root's `objectId` is the `parentId` its children name. A non-root row is placed only as an element of a windowed collection.
+
+### A row
+
+What the server answers for each record:
+
+| Field | Root row | Other rows | Owned by |
+|---|---|---|---|
+| `poolId`, `objectId` | the pool; its local id | the pool; the object's id | client |
+| `parentId`, `orderKey` | where the document is placed, or null | a windowed element's place, or null | client |
+| `payloadJson` | the record: `{ type, entries }` as a string | the same | client |
+| `scopeId` | the pool's scope | the same | server |
+| `version` | the pool's version | null | server |
+| `modifiedVersion` | the version that last wrote the row | the same | server |
+| `isDeleted` | false in every answer but a tombstone | the same | server |
+| `ownerUid` | who created the pool | null | server |
+| `state` | `"ready"` | null | server |
+| `minDeltaVersion` | the oldest version `records-changes` can answer from | null | server |
+| `generationId`, `snapshotJson` | `"1"`, null (reserved) | the same | server |
+
+A client sends only the columns it owns. A write naming a server-owned column is refused, not ignored, so a stale client cannot think it set a version.
+
+## Routes
+
+### `records-info`
+
+`{}` → `{ protocolVersion, features, limits }`
+
+- `protocolVersion`: the major version, `1`.
+- `features`: the optional parts the server offers, by name:
+    - `"watch"`: [`records-watch`](#records-watch).
+    - `"blobs"`: the [blob routes](#blobs).
+
+  undreamedof.ai's server names neither. Its clients learn of commits on the app's own bus, and it answers the blob routes without naming them (its reads go through Firebase Storage).
+- `limits`: `{ backing, maxOpsPerCommit, maxBytesPerCommit, maxBlobBytes? }`. These are the largest commit the server takes and, with blobs, the largest blob. `backing` names the storage, for diagnostics only.
+
+The client asks once, before its first commit, and waits for the answer at most 1.5 seconds; until it arrives, it uses 6,000 operations and 4 MB. A server older than `records-info` is asked `records-limits` instead (`{}` → the `limits` object above), and is read as version 1 with no features. A server should keep answering `records-limits` until its clients have all moved to `records-info`.
+
+### `records-open`
+
+`{ poolId }` → `{ pool: { root, records, version, state, callerCanWrite } | null }`
+
+The whole pool: its root row, and every live record except the root. `pool` is null when there is no such pool, or it was deleted. `callerCanWrite` says whether a commit by the caller would pass the write check. A caller who may not read the scope is refused (`permission-denied`).
+
+### `records-changes`
+
+`{ poolId, sinceVersion }` → `{ changes: { rows, tombstones, version, reloadRequired, callerCanWrite } | null }`
+
+Everything written after `sinceVersion`. `rows` are the live rows; `tombstones` are `{ poolId, objectId }` for the rows deleted since then. `version` is the pool's version now. When `reloadRequired` is true, the server can no longer say what changed since `sinceVersion` (its tombstones are gone), and the client opens the pool whole instead. `changes` is null when there is no pool.
+
+A client that finds its copy at the pool's version needs zero rows from this route. This is how a returning user opens a document without downloading it again.
+
+### `records-children`
+
+`{ parentId, after?, afterObjectId?, limit? }` → `{ rows }`
+
+The live rows placed under `parentId`, ordered by `(orderKey, objectId)`, starting after the cursor `(after, afterObjectId)`. Only rows in scopes the caller may read are answered, and the others are left out without an error. Pages hold at most 500 rows (the default and the cap).
+
+### `records-roots`
+
+`{ poolIds }` → `{ rows }`
+
+The root rows of up to 100 pools, without opening them: each document's row for a list. Pools that do not exist, are deleted, or are in scopes the caller may not read are left out.
+
+### `records-scope-roots`
+
+`{ scopeId, afterParentId?, afterOrderKey?, afterObjectId?, limit? }` → `{ rows, callerCanWrite }`
+
+Every ready pool's root row in a scope, ordered by `(parentId, orderKey, objectId)` with nulls first, after the cursor. Pages hold at most 500 rows. Each row's `payloadJson` is cut down to its row entries (`title`, `subtitle`, `thumbnailHash`, `rowDetailsJson`), which is what a folder shows. A folder lists from one read of its scope: its children are the rows placed under it. The scope is checked once; a caller who may not read it is refused.
+
+### `records-commit`
+
+`{ poolId, baseVersion, requestId, writes, deletes, create?, projection? }` → `{ status, version, projectionVersion? }`
+
+The one way to write. In one transaction, the server:
+
+1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week.
+2. **Compares versions.** If the pool's version is not `baseVersion`, it answers `{ status: "conflict", version }` with the current version (once it has checked the caller may write). Then the client reads the changes and tries again.
+3. **Checks the write**: the caller must be allowed to write the pool's scope. A new pool's scope is the one its id names, else `create.scopeId`, else the caller's own. A scoped id and a different `create.scopeId` are refused.
+4. **Writes**: each row in `writes` is written in full (a write replaces the row), and each `{ poolId, objectId }` in `deletes` becomes a tombstone. Every written row and tombstone is stamped with the new version, `baseVersion + 1`. The blob hashes each written payload names are recorded, so blob GC knows which blobs are still in use.
+5. **Bumps the version**, records the receipt, and answers `{ status: "committed", version }`.
+
+Creating a pool: `baseVersion` 0 and the root record among the writes. A root row written without `parentId` keeps the placement it had; any other row is unplaced unless it names one. The root record cannot be deleted by a commit (delete the pool).
+
+`projection` is a second pool, `{ poolId, baseVersion, writes, deletes, create? }`, committed in the same transaction: each pool has its own version compare and write check, and both commit or neither does. One receipt, keyed by the first pool, answers a retry of the pair. The answer adds `projectionVersion`. A server-hosted session uses it for its full state and the projection its players read, so a player never sees a state the full one did not reach.
+
+### `records-delete-pool`
+
+`{ poolId }` → `{ ok: true, deletedRecords }`
+
+Removes a pool, with every record, blob reference and receipt, and every pool placed beneath it (a folder's contents). An editor of the scope may delete; a pool that does not exist is already deleted. A server may refuse pools that something else depends on: undreamedof.ai refuses a pool that a multiplayer scope names. This route is called by the file-system backend (`SvFsBackend.deletePool`), not `SvCloudRecordStore`.
+
+### `records-watch`
+
+Feature `"watch"`. `{ poolIds }` (at most 1,000) → a stream of [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html), not one JSON answer:
+
+```
+event: ready
+data: {"versions":{"<poolId>":3,"<other>":0},"refused":["<poolId>"]}
+
+event: version
+data: {"poolId":"<poolId>","version":4}
+
+: ping
+```
+
+- **`ready`** comes first. It gives the current version of each watched pool the caller may read, and lists those in a scope it may not read; those are not watched. A pool that does not exist yet has version 0, and is told of once it is created in a scope the caller may read.
+- **`version`** follows each commit that moves a watched pool, once the commit has landed.
+- **`: ping`** is a comment line, sent every 25 seconds so that proxies keep the stream open.
+
+A notice carries a version, never rows. A client holding an older version pulls `records-changes` since its own, so the read is where authorization is checked, and a lost or repeated notice does no harm. The server remembers nothing between streams. A client that reconnects gets a new `ready`, which heals any gap. Readability is decided once per scope for each stream, so a role taken away shows at the next stream; its reads are refused at once. Deleting a pool sends no notice.
+
+The route is a POST like the others, so a browser reads it with `fetch` and a stream reader. `EventSource` can only GET and cannot send an `Authorization` header. Refusals before the stream starts are the usual JSON errors.
+
+On the client, a **pool-version source** tells its delegate when a watched pool is newer than the version held (`SvPoolVersionSource`; `onPoolVersionSourceNewerVersion`). There are three kinds:
+
+- `SvWatchPoolVersionSource` holds this stream open. It reconnects with backoff from 1 to 30 seconds, and reopens the stream when the watched set changes.
+- `SvPollingPoolVersionSource` asks `records-roots` every 5 seconds. A failed poll doubles the wait, up to 60 seconds. It is the fallback for a server without `"watch"`.
+- The base class itself can be fed by an app from its own channel, through `hearVersion(poolId, version)`.
+
+`SvPoolVersionSource.asyncForCloudStore(cloud)` picks the watch source when the server offers it, and polling otherwise. The delegate pulls the changes, then calls `noteHeldVersion`; until it does, the source may tell it again, so a pull that failed is retried.
+
+## Blobs
+
+Feature `"blobs"`. A record names a blob by the SHA-256 of its bytes, and the blob hashes a commit's payloads name are recorded so that GC knows which blobs are in use. A hash is written `sha256:<64 hex>`, though a payload may hold the bare hex, as `SvBlobPool` writes it. These routes are the ones undreamedof.ai's server already answers and `SvFsBackend` sends, with the same answers:
+
+| Route | Takes → answers |
+|---|---|
+| `has-blobs` | `{ hashes }` (at most 500) → `{ ok, existing, missing }` |
+| `upload-blob` | `{ hash, fileData (base64, or a data URL), scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }` |
+| `blob-upload-url` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, exists, uploadUrl?, contentType? }` |
+| `finalize-blob` | `{ hash, scopeRootId, mimeType? }` → `{ ok, hash, bytes, created }`, after the PUT |
+
+- **Uploading** needs an editor of `scopeRootId` (a scope id), and bytes that hash to the claimed hash. Otherwise it is refused with `permission-denied`.
+- **The direct path:** `blob-upload-url` gives a short-lived URL to PUT the raw bytes to, then `finalize-blob` records the blob. `SvFsClient.asyncUploadLocalBlob` tries this first, and falls back to `upload-blob` (base64 in JSON).
+- **Reading needs only the hash.** A 256-bit hash cannot be guessed, so having it is the permission, so an `<img>`, or a service with no token, can fetch a blob. On strvct's server, `GET <base>/blobs/<hash>` serves the bytes. undreamedof.ai's server reads blobs through Firebase Storage, whose rules allow the same thing.
+
+On strvct's server, the upload URL is `<base>/blobs/<hash>?expires=…&signature=…`, signed by the server and valid for 15 minutes. It comes back relative to the base URL, and `SvRecordsServerFsBackend` makes it whole.
+
+**GC** is two-phase over the recorded references, as on undreamedof.ai's server. A sweep marks each blob that no record names. A blob still marked and still unnamed after the grace period (24 hours) is deleted. The mark comes off when a record names the blob again, or when `has-blobs`, `blob-upload-url`, `upload-blob` or `finalize-blob` asks for it. Deleting a pool removes its references, so its blobs then go the same way.
+
+## Errors
+
+A refusal is an error with a `code`, given to the client as `error.code`:
+
+| Code | Means | HTTP (undreamedof.ai) |
+|---|---|---|
+| `invalid-argument` | the request is malformed: a missing id, a server-owned column, a write for another pool | 400 |
+| `unauthenticated` | no signed-in caller | 401 |
+| `permission-denied` | the caller may not read or write that scope | 403 |
+| `failed-precondition` | the request cannot apply as things stand: a commit over the limits, a missing pool at a `baseVersion` above 0, a deleted pool | 409 |
+| `not-found` | no such route | 404 |
+| anything else | the server failed; the client may retry | 500 |
+
+`asyncCommit` returns the four refusals as `{ status: "refused", code, reason }`; they call for different things. `permission-denied` cannot be saved, `unauthenticated` can once the user signs in, and the other two are a client bug. Any other error is thrown, and the commit is tried again later. A conflict is an answer, not an error.
+
+## Limits
+
+- **Per commit:** `maxOpsPerCommit` writes plus deletes, across both pools of a paired commit, and `maxBytesPerCommit` of payload. undreamedof.ai's server takes 6,000 operations and 16 MB, in one transaction. A larger commit is refused with `failed-precondition`. The client sizes its commits from `records-info` and does not send one it knows will be refused.
+- **Pages:** 500 rows for `records-children` and `records-scope-roots`; 100 pool ids for `records-roots`; 500 hashes for `has-blobs`.
+- **Blobs:** `maxBlobBytes` per blob (64 MB on strvct's server). A larger one is refused with `payload-too-large`.
+
+## Versioning
+
+- `protocolVersion` is a **major** number. Adding a field or a route does not change it. Removing one, or changing what one means, does.
+- A client refuses a server whose major version it does not know. Once `records-info` names an unknown version, every later call from that store throws, with `code: "unsupported-protocol-version"` and a message that names both versions. Reads sent before the answer arrives are not held back.
+- Optional parts are named in `features`, so a client knows what it may use without trying it.
+
+## Planned
+
+From Plans/Records Server:
+
+- **A token identity for JWTs** (Firebase ID tokens, a JWKS url) on strvct's server.
+
+
+---
+
 <!-- Page: docs/Plans -->
 Source: /docs/Plans/
 
@@ -6026,6 +6220,8 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 
 ## Next
 
+- [Records Server](Records%20Server/index.html) — A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
+- [Navigation Feedback](Navigation%20Feedback/index.html) — Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
 - [Capabilities & Permissions](Capabilities%20%26%20Permissions/index.html)
 - [Naked Objects Issues](Naked%20Objects%20Issues/index.html)
 - [Browser Cleanup](Browser%20Cleanup/index.html)
@@ -6034,7 +6230,6 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Cleanup Notes](Cleanup%20Notes/index.html)
 - [Promise-Wrapped Slots](Promise-Wrapped%20Slots/index.html)
 - [Sv Companion View](Sv%20Companion%20View/index.html) — Framework side of the companion panel: any node can declare a companion, owned and laid out by the stack's detail view.
-- [Boot Loading View](Boot%20Loading%20View/index.html) — Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
 - [Summary Format Templates](Summary%20Format/index.html) — Status: phase 1 (template rendering) implemented 2026-08-06; phase 2 (structured editing UI) planned, not started.
 
 ## Later
@@ -6043,9 +6238,7 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Tile Views](Tile%20Views/index.html)
 - [Accessibility Testing & Tuning](Accessibility%20Testing%20%26%20Tuning/index.html)
 - [Case Studies](Case%20Studies/index.html)
-- [Records Server](Records%20Server/index.html) — A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
 - [Table Arrangement](Table%20Arrangement/index.html) — Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
-- [Navigation Feedback](Navigation%20Feedback/index.html) — Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
 
 ## Ideas & Directions
 
@@ -6055,6 +6248,8 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 
 ## Done or Closed
 
+- [Boot Loading View](Boot%20Loading%20View/index.html) — Framework-owned boot progress UI, app-customized via CSS variables — fonts, bar geometry, and colors override a default that lives in strvct instead of copy-pasted host-page boilerplate
+- [Calendar Views](Calendar%20Views/index.html) — Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
 - [Complete Protocols](Complete%20Protocols/index.html)
 - [Lazy Slots](Lazy%20Slots/index.html)
 - [Async Final Initialization](Async%20Final%20Initialization/index.html)
@@ -6530,6 +6725,261 @@ The sketch that stood here proposed five hints. The companion took one and left 
 
 ---
 
+<!-- Page: docs/Plans/Calendar Views -->
+Source: /docs/Plans/Calendar%20Views/
+
+# Calendar Views
+
+Conventional calendar grids for picking a day, laid out by the generic grid from model nodes rather than drawn by a calendar view.
+
+**Status:** complete. Steps 1 to 4 built 2026-12-10 (the fixed column count, options as a grid, `SvDayOfMonthField`, `SvWeekdayOfMonthField`); steps 5 and 6 (a full date, `SvCalendarDateField`, and the calendar protocol it draws through) built 2026-12-12. A second calendar waits for an app that needs one. Proposed 2026-12-09; its open questions were settled the same day (below). The first use is picking the day of the month on which a monthly event recurs. The weekday form ("the first Saturday") follows it and must be supported.
+
+![A mock-up of the pickers: the day of the month, the weekday of the month, and a full date drawn as a grid on a desktop and as drill-in lists on a watch](mockup.png)
+
+*A hand-made mock-up (2026-12-10), not the framework's rendering: the day-of-month grid with "Last day" filling its row, the weekday-of-month picker, and one date tree drawn two ways.*
+
+## Why
+
+A date can be inspected and picked today, but not in a form anyone recognizes as a calendar. `SvDateField` drills through `SvDateNode` → `SvYearNode` → `SvMonthNode` → `SvDayNode`, so picking a day means choosing from a list of years, then a list of months, then a list of up to 31 days, one per row. That is correct naked objects, but it is slow, and it hides the shape people look for: days in rows of seven.
+
+Calendars are known to be hard. Almost all of that difficulty lies in the events calendar (week and day views, timed and overlapping events, recurrence editing, dragging), and in confusing a date with a moment in time. This plan does neither. It covers picking a day, which mostly needs only a layout.
+
+## First use: the day of the month for a monthly event
+
+An app scheduling something "every month on the 15th" needs one value: a day of the month. That is not a date. It belongs to no particular month, so there are no weekdays to align to and no year. The picker is a block of the numbers 1 to 31, seven to a row, plus a "Last day" cell after the 31st that fills the rest of its row, so it is chosen like any day and reached with the arrow keys:
+
+```
+  1   2   3   4   5   6   7
+  8   9  10  11  12  13  14
+ 15  16  17  18  19  20  21
+ 22  23  24  25  26  27  28
+ 29  30  31 [  Last day   ]
+```
+
+- **The value** is a number: 1 to 31 for that day, and -1 for the last day of the month. This is iCalendar's `BYMONTHDAY` (RFC 5545), so a schedule can be exported to a calendar invite without translating it.
+- **Days 29 to 31** do not occur in every month. What happens in a shorter month (falling back to the last day, or skipping the month) is the schedule's rule, not the picker's. The picker states it under the grid, in text the owner supplies ("In shorter months, the last day"). It shows the note when 29, 30 or 31 is chosen, so the person choosing learns the rule at the moment it applies.
+- **Its summary** reads as an ordinal ("15th", "Last day") through `Intl.PluralRules` with `type: "ordinal"`, translated at the model→view boundary like any label.
+
+## What exists to build on
+
+- **Options nodes** (`SvOptionsNode` / `SvOptionNode`, `node/fields/subclasses/options/`). This is strvct's field for picking one or several values from a set of items (`{ label, subtitle, value }`). It builds a temporary `SvOptionNode` cell per item, marks the picked ones, and writes the pick to the target slot. The items can come from a closure (`validItemsClosure`) that is re-read each time the field is opened, and the cells are rebuilt only when the items differ. It is already the general "choose from a computed set" piece; what it lacks is a grid layout.
+- **The wrapping grid** (`SvTilesView_grid`, Plans/Tile Container Views). A node that answers `nodeChildrenLayout()` `"grid"` has its subnodes laid out as cells, each at least `nodeChildrenTileWidth` wide, as many per row as fit. Arrow keys already move in two dimensions, and a cell is the child's ordinary tile, so selection and theming carry over.
+- **The date nodes** under `node/fields/subclasses/date/`: `SvDateNode` → `SvYearNode` → `SvMonthNode` → `SvDayNode`, drilled as lists. The year list is fixed (`startYear` 2000, `yearRange` 20).
+
+## The shape: options laid out as grids
+
+Every picker in this plan is the same thing: **an options node whose cells are laid out as a grid.** The day of the month, the weekday of the month, the days of a month, the months of a year and a block of years differ only in their items and their column count. So the work goes into the shared pieces, and each picker is a small configuration of them. The same pieces serve uses that are not calendars at all: a palette of swatches, a keypad, a set of dice, any enumerated slot better shown as a block than a list.
+
+### Temporary cells, stored values
+
+Only the picked value is stored: a number, kept in the owner's slot. The cells are temporary nodes, built when the picker is first opened and never stored. A picker that is never opened costs nothing.
+
+- **Choosing is an action.** A tap on a cell picks it; the options node writes the value to the target slot, which is the one stored change and goes through the normal save path.
+- **The pick changes in place.** When the value changes, only the old and new cells' picked state changes (and their look, through `themeClassName`); the cells stay the same objects, so their tiles stay and keyboard focus is kept. Today `SvOptionsNode.setupSubnodes` rebuilds every cell when either the items or the picks differ; it should rebuild only when the items differ and otherwise call `syncPicksToSubnodes`. This is a fix to the shared node, so every options field gains it.
+- **Headless.** Because the picker is model nodes, a test can open the field, pick the cell for 15 and check the slot, with no DOM.
+
+### A full date is a tree, computed lazily
+
+A full date is reached in levels: a block of years, a year, a month, a day. Those levels are a tree, so the picker models them as one: a node per level, each computing its children from its own number when it is first opened, all of them temporary.
+
+```
+years window (one position: the block shown)      temporary
+ └─ 2026                                           computed from the block
+     └─ December                                   computed from the year
+         └─ 1 … 31 (with weekday headers, blanks)  computed from the month
+```
+
+- **Only the levels opened exist.** Opening December builds its days; nothing builds the other months' days. Closed levels have nothing pointing to them and are collected; they were never stored, so there is nothing to clean up.
+- **The top level is a window.** It is the one place with a position (the block of years shown), and previous and next move it. Below it everything is drill-in, so any year is reachable without a list of years, which replaces `SvDateNode`'s fixed twenty-year list.
+- **Previous and next month** move to the neighbouring month node, built on demand like any other.
+- **Marking days** (a later need, such as "a game on this day") asks the app about only the days of the months opened.
+
+The day-of-month and weekday-of-month pickers are not trees: "the 15th" and "the first Saturday" belong to no month, so each is one level of fixed items.
+
+### The UI chooses the presentation
+
+The nodes say what they are, never how to draw them: "my children form rows of 7", "I am a calendar", "my children are levels to drill into". Each user interface picks a presentation for that, by platform and room:
+
+- **A desktop or tablet** shows each level as a grid: the month's days in rows of 7, and zooming out and back in as the conventional picker does (opening the month's title shows the year's months as a 3×4 grid).
+- **A watch, or any narrow column,** shows the same tree as Miller columns (strvct's own column navigation): years, then months, then days, as short lists. No grid is drawn, and nothing in the model changes.
+- **Another UI** (a terminal, a voice UI, a native wheel picker) reads the same nodes and roles and draws them its own way.
+
+This is the hint rule applied: the grid hint and the role hint are requests the view may decline. `SvTilesView_grid` already declines one when it cannot honour it (in a horizontal row, or nested inline), and it falls back to the ordinary tiles; a narrow-width fallback, or a whole UI that never draws grids, is the same decision made by the view. The model must not ask how wide the screen is.
+
+## Design
+
+### 1. A fixed column count: `nodeChildrenGridColumnCount()`
+
+A new hint on `SvViewableNode`, read by `SvTilesView_grid`. It defaults to 0, which keeps today's "as many as fit". A positive number gives exactly that many columns of equal width (`repeat(n, minmax(0, 1fr))`); `nodeChildrenTileWidth` is not a minimum there, since a fixed row length has to fit the column it is in. The hint names a role (this collection has a fixed row length), not a calendar. Arrow-key navigation reads the row length from the computed columns already, so it needs no change.
+
+### 2. Options as a grid
+
+`SvOptionsNode` gets slots for its layout (`childrenLayout`, `childrenGridColumnCount`, `childrenTileWidth`) that it answers the hints with, so any options field, a calendar or not, can be shown as a grid by configuration. The item dictionary gains two optional keys, read by `SvOptionNode`:
+
+- **`isLabelOnly`**: a cell that cannot be picked (a weekday name above a month, a blank before the 1st). The option node answers `nodeIsLabelOnly()` (a new hint on `SvViewableNode`); its tile is not selectable and carries `data-label-only`, the grid draws it plainly, and the arrow keys do not land on it. A label is never a valid value or the default.
+- **`spansRow`**: a cell that fills the rest of its row ("Last day"), through a cell hint the grid reads. CSS needs both ends for that (`grid-column: 4 / -1`; an end of -1 alone just takes the last column), so the grid computes the start column from the cell's index and the column count, without measuring.
+
+And the container's accessibility role, from decision 2: a node hint, `nodeChildrenAriaRole()` (on `SvTitledNode`), read by the tiles view in place of its fixed "list". Options nodes answer `"listbox"`, which is what their `role="option"` tiles need (they were in a "list" before). **The calendar pickers stay listboxes for now:** `role="grid"` requires `role="row"` elements around each week, and the tiles are direct children of the grid, so a month's grid role waits until the month grid (step 5) can group its rows.
+
+Option cells in a grid are drawn compactly: no list-row minimum height, the label centered, and the pick shown as the cell's look (`--sv-selection-active-bg`) rather than a check mark.
+
+The pick now changes in place: `setupSubnodes` rebuilds the option nodes only when there are none or the items changed, and otherwise calls `syncPicksToSubnodes`.
+
+### 3. The day of the month: `SvDayOfMonthField`
+
+An options field with 32 fixed items (1 to 31, then "Last day" with `spansRow`), 7 columns and the grid role. It adds only what is specific to it:
+
+- the value's form (1–31, or -1) and its check;
+- the ordinal summary ("15th", "Last day");
+- the short-month note (`shortMonthNote`), set by the app, shown as a second line of the field's summary when 29, 30 or 31 is picked;
+- how a slot opts in: `slot.setFieldInspectorClassName("SvDayOfMonthField")`, with the slot's type left as `"Number"`. (A slot type of "DayOfMonth" was planned, but a slot's type also validates its values, and a number is not a "DayOfMonth".)
+
+### 4. The weekday of the month: `SvWeekdayOfMonthField`
+
+Groups often meet on a weekday of the month rather than a date: "the first Saturday", "the last Friday". This form must be supported; it follows the day-of-month picker rather than shipping with it.
+
+- **The value** is an ordinal and a weekday: 1 to 4 for the first to fourth, -1 for the last, and a weekday (Monday to Sunday). This is iCalendar's `BYDAY` with an ordinal (`1SA`, `-1FR`), again so a schedule exports unchanged.
+- **The picker** is two options fields, not the day grid: which (first, second, third, fourth, last) and which weekday (in the locale's week order and with its names), as plain lists.
+- **Its summary** reads "1st Saturday", "Last Friday", translated.
+- **A monthly schedule chooses one form or the other.** Which form, and the switch between them, belong to the app's schedule; strvct supplies the two fields (`SvDayOfMonthField`, `SvWeekdayOfMonthField`) and their values.
+
+As built (2026-12-10):
+
+- **The value is one String**, `"1SA"` or `"-1FR"`, in a slot of type `"String"` that opts in with `slot.setFieldInspectorClassName("SvWeekdayOfMonthField")`. A schedule stores one thing, and it exports as written.
+- **The field is a node with two options grids that target the field itself.** It answers `ordinal()`/`setOrdinal()` and `weekday()`/`setWeekday()` by reading and rewriting the slot's string, so it holds no state of its own, and the grids are plain `SvOptionsNode`s with the shared grid layout. Picking one part while the value is unset takes the other part's first item ("1SA" from Saturday alone).
+- **Two plain lists** (changed 2026-12-11, Steve): "1st" … "4th", "Last" and "Monday" … "Sunday", as ordinary options lists. They were first two grids with short labels ("2nd", "Sat"), but five or seven choices gain nothing from a grid, and full weekday names clipped in its cells. The ordinals were briefly full words ("First"); numerals read faster. Grids stay for the day of the month, where 31 numbers read as a calendar.
+- **Week start is configuration for now**: `firstWeekday` ("MO", iCalendar's default, or "SU"), set by the app. Deriving it from the locale waits for step 5, which needs it for the month grid anyway; `SvI18n` holds a language, not a region, so it cannot answer that yet.
+- **The field posts no update when it syncs.** It is a subnode of its target, so an update would bubble to the target and come back as another sync. The first browser run caught that loop; the headless test cannot.
+
+### Theming the pickers
+
+A theme styles the pickers through tokens and selectors; no view code. Built 2026-12-11.
+
+| Element | Selector |
+|---|---|
+| One field's grid | `[data-node-type="SvDayOfMonthField"]`: every list carries its node's type (an attribute, so a rule for the field's own tile, `.SvDayOfMonthField`, does not also match its list) |
+| Any picker grid | `.SvGridTiles[role="listbox"]` |
+| A cell | `[role="option"]` |
+| One option | `[data-option-value="-1"]` ("Last day"), `[data-option-value="15"]`: set for numbers and short strings |
+| The pick | `[aria-selected="true"]` |
+| The keyboard cursor | `:focus-visible` (shown only while the keyboard is in use) |
+| Cells on the outer edge | `[data-grid-top]`, `[data-grid-left]`, `[data-grid-right]` |
+
+| Token | Default | Meaning |
+|---|---|---|
+| `--sv-option-grid-rule` | `--sv-hairline` | the lines between cells |
+| `--sv-option-grid-edge-rule` | the rule | the outer top, left and right lines (`transparent` to use the column's own) |
+| `--sv-option-grid-margin` | `6px` | the margin around the grid (`0` with the above to run flush) |
+| `--sv-selection-active-bg` | theme | the pick's fill |
+| `--sv-focus-ring-color` | `currentColor` | the cursor's outline |
+
+For example, "Last day" in italics in the day-of-month picker only:
+
+```css
+[data-node-type="SvDayOfMonthField"] > [role="option"][data-option-value="-1"] { font-style: italic; }
+```
+
+### 5. A full date: `SvCalendarDateField`
+
+A new field, opted into with `setFieldInspectorClassName("SvCalendarDateField")` as in steps 3 and 4, whose picker is the lazy tree above: a window of years, then a year's months, then a month's days. `SvDateField` and its fixed year → month → day lists stay as they are, so nothing already stored changes (decisions of 2026-12-12, below).
+
+**The value is a calendar date, not a moment.** It is a String, `YYYY-MM-DD`, with no time zone, so the 3rd is the 3rd wherever it is read. `SvDateField` stores a timestamp of local midnight, which can read as the day before in another zone; that is right for a moment (when a transaction happened) and wrong for a date (the day a game is planned). Every `Date`-typed slot in strvct and the app today is a moment (transactions, tile and tool-call times), and nothing uses `SvDateField`, so the new field changes no stored value. Like the other pickers, the format is iCalendar's (`DATE`, RFC 5545, written with dashes as ISO 8601).
+
+**The levels are columns.** Each level is an options node, laid out as a grid where the UI draws grids:
+
+```
+Years 2016–2027        2026                   December 2026
+ [ Earlier years   ]    Jan  Feb  Mar          Mo Tu We Th Fr Sa Su
+ 2016 2017 2018         Apr  May  Jun              1  2  3  4  5  6
+ 2019 2020 2021         Jul  Aug  Sep           7  8  9 10 11 12 13
+ 2022 2023 2024         Oct  Nov  Dec          14 15 16 17 18 19 20
+ 2025 2026 2027                                21 22 23 24 25 26 27
+ [ Later years     ]                           28 29 30 31
+ [ Today           ]
+```
+
+- **No zoom of its own.** On a wide screen the three levels sit side by side as Miller columns, so "zooming out" to the year or the block of years is looking one column to the left. On a narrow screen the columns compact as every strvct column does, and going up a level is Escape or the breadcrumb. The picker needs no animation and no mode, and an arrow key moves between levels as it moves between any columns.
+- **The years window** holds 12 years, three to a row, starting on a multiple of 12 around the current value (or today, when unset). "Earlier years" and "Later years" fill their rows and move the window by 12 in place, so any year is reachable with no fixed `startYear`. "Today" picks today's date. These three are actions, not values: they act and nothing is picked.
+- **A year** shows its 12 months, three to a row, with names from `Intl.DateTimeFormat` (short where the column is narrow, which the view decides).
+- **A month** shows a header row of weekday names (label-only cells), blanks before the 1st (label-only and empty), then the days, seven to a row: an options grid with the `grid` role. The week starts on the locale's first day (`Intl.Locale` week info, or by region where the platform lacks it). There are no previous and next month cells: the year's months are the column to the left.
+- **A narrow column.** Where seven cells do not fit at their minimum width, the grid hint is declined and the days are a list, as `SvTilesView_grid` already does. The model does not ask the width.
+- **Only the levels opened exist.** Opening December builds its days; nothing builds the other months'. Nothing in the tree is stored except the value.
+
+**The short-month helpers.** "The 31st" or "the last day" has to become a real day for a given month before a schedule can use it. The rule for a short month is the schedule's, so the helpers take it:
+
+- `SvDayOfMonthField.dayInMonth(value, year, month, rule)`: the day number for that month, or null. `-1` is the month's last day. A day past the end gives the last day for `rule` `"clamp"` and null (skip the month) for `"skip"`.
+- `SvWeekdayOfMonthField.dayInMonth(value, year, month)`: the day number of "the 2nd Monday" or "the last Friday" in that month. Every month has at least four of each weekday and a last one, so this is never null.
+
+Both are static, pure and headless. They stay Gregorian (see step 6).
+
+**As built (2026-12-12).** `SvCalendarDateField` (the years window), `SvCalendarYearNode`, `SvCalendarMonthNode` (an `SvOptionsNode` whose target is the field, through `date()` / `setDate()`) and `SvCalendarWindowAction` (the three buttons, an `SvActionField` that fills its row), in `fields/subclasses/calendar/`; `tests/headless/TestCalendarDateField.js` (47 checks). Seen in Chromium and WebKit at 1300 and 390 px wide with `?thrash=1`: no forced layouts from the picker.
+
+- **Months by short name** ("Sep"): a full "September" clipped in a third of a column. The breadcrumb reads "2026 › Dec".
+- **Where the pick is:** a year's subtitle names the picked day ("Dec 24") and a month's its ordinal ("24th"), so the window and the year show the way to it.
+- **The blanks** before the 1st are a no-break space, so they have a line's height and the row's rules line up.
+- **On a phone** a pick steps back to the year after a moment, as single-pick options already do there (`SvOptionNodeTile.maybeAutoPopAfterPick`).
+- **A cleared pick** follows the slot, as in step 3: a second tap clears a nullable date and keeps one that cannot be null.
+
+### 6. A hook for other calendars
+
+The items come from questions about the calendar: how many days a month has, how long a week is, what the names are. If those go through a small calendar protocol, with the Gregorian calendar via `Intl` as the only implementation, an app with a different calendar (an invented world's, say: 30-day months, ten-day weeks, festival days between months) gets correct grids without a view change. Plan the protocol's shape with step 5, and do not build a second calendar until an app needs one.
+
+**As built (2026-12-12).** Three pieces in `fields/subclasses/calendar/`:
+
+- **`SvCalendarProtocol`**: what a calendar answers. Weeks: `weekdayCodes()` (their count is the week's length), `weekdayName(code, style)`, `weekdayCodeOf(year, month, day)`, `defaultFirstWeekday(localeTag)`. Months: `monthsInYear(year)`, `daysInMonth(year, month)`, `monthName(month, style)`. Dates: `todayParts(now)` (null for a calendar with no mapping from real time) and `summaryForParts(parts)`. Dates are `{ year, month, day }`, numbered from 1.
+- **`SvCalendar`**: the base class, with what follows from those answers for every calendar: the week's length and offsets, whether a day exists, and reading and writing `YYYY-MM-DD` values. A calendar subclasses it and declares the protocol with `addProtocol`, which refuses one that is missing a method and names it.
+- **`SvGregorianCalendar`**: the one implementation, a singleton, through `Date` and `Intl` (the arithmetic that step 5 first put in `SvCalendarDateField`).
+
+`SvCalendarDateField` gains a `calendar` slot (configuration, not stored; null is the Gregorian calendar). The years window, a year's months and a month's grid all ask it, so a month's column count is the calendar's week length, and "Today" is left out where the calendar has no today. A date is written in the same `YYYY-MM-DD` digits in every calendar.
+
+- **Festival days between months** are not a separate idea: a calendar gives them a short month of their own, and its weekdays carry on through it.
+- **The day-of-month and weekday-of-month pickers stay Gregorian.** Their values are iCalendar's (`BYMONTHDAY`, `BYDAY`), which name the seven Gregorian weekdays and assume months of at most 31 days, and their short-month helpers ask `SvGregorianCalendar`. Another calendar would need its own forms of those values. The day of the month would be cheap to generalize (its cells to the calendar's longest month), and is left until an app asks.
+- **Tested** in `TestCalendarDateField` (57 checks): the Gregorian calendar conforms; a calendar missing methods is refused; and an invented calendar (weeks of ten days, three 30-day months and a 5-day festival month, no today) draws ten to a row under its own weekday names, its own month names and summary, no "Today", and refuses dates it lacks. The browser picker is unchanged in Chromium and WebKit, wide and narrow, with no forced layouts.
+
+## Out of scope
+
+Events calendars (week and day views, timed events, overlaps, dragging), date ranges, times and time zones, and editing recurrence rules. The app that schedules owns the rule. strvct supplies the parts of it a person picks.
+
+## Steps
+
+1. **Done 2026-12-10.** **`nodeChildrenGridColumnCount()`** in `SvViewableNode` and `SvTilesView_grid`, with a headless check that the hint is read and a look in the browser at 7 columns in a narrow and a wide column.
+2. **Done 2026-12-10.** **Options as a grid**: the layout slots on `SvOptionsNode`, `isLabelOnly` and `spansRow` items, the role hint, and the pick changing in place instead of rebuilding. A headless test: an options grid keeps its cells across a pick and rebuilds them when its items change.
+3. **Done 2026-12-10.** **`SvDayOfMonthField`**, opted into with `setFieldInspectorClassName`, the ordinal summary and the short-month note. A headless test covers the value, the last day, the summary in two locales and rejection of 0 and 32. Then try it in the first app that needs it.
+4. **Done 2026-12-10.** **`SvWeekdayOfMonthField`**, opted into with `setFieldInspectorClassName` (not a `WeekdayOfMonth` slot type, for the reason in step 3), and its summary, with the same kind of headless test.
+5. **Done 2026-12-12.** **`SvCalendarDateField`** (design 5): the `YYYY-MM-DD` value, the years window with earlier, later and today, the year's months and the month's days computed lazily, the locale week start, and the two short-month helpers. Headless tests: picking down the tree sets the value; the window moves by 12; a month starts on the right weekday in two locales (Monday and Sunday first); February in a leap year; the helpers for the 31st and the last day in February and April under both rules, and "the 5th" never being asked of the weekday form. Then a look in the browser, wide and narrow (Chromium and WebKit, `?thrash=1`).
+6. **Done 2026-12-12.** **The calendar protocol**, Gregorian only: `SvCalendarProtocol`, `SvCalendar` and `SvGregorianCalendar`, with the date field drawing through it and a headless check with an invented calendar.
+
+## Decisions (Steve, 2026-12-09)
+
+1. **The weekday of the month** ("the first Saturday") is wanted and must be supported, as the step after the day-of-month picker rather than with it (design 4).
+2. **The grid role comes from a node hint.** The wrapping grid stays `role="list"` by default; a node that is a calendar says so through its own accessibility-role hint, and screen readers then announce it by row and column (`role="grid"`). The column count stays purely about layout, so a seven-column keypad is still a list.
+3. **"Last day" is a cell after the 31st**, filling the rest of its row, so it is chosen like any day and reached with the arrow keys. Filling the row needs the cell to span from its own column to the end of the row (`grid-column: <start> / -1`, the start computed from its index): a cell hint read by the grid, named for the role.
+
+## Decisions (Steve, 2026-12-12)
+
+Steve accepted the recommendations for step 5:
+
+1. **Store calendar dates, as a new field.** `SvCalendarDateField` stores `YYYY-MM-DD`; `SvDateField` and every existing `Date` slot keep their timestamps, so the change touches no stored data.
+2. **No separate zoom.** The levels are Miller columns side by side where there is room; looking one column left is the zoom.
+3. **Narrow screens use what exists.** The columns compact as all columns do, and a column too narrow for seven cells shows the days as a list.
+4. **Years come twelve at a time,** with "Earlier years", "Later years" and "Today", so no year range is fixed.
+5. **The short-month helpers come with step 5,** taking the schedule's rule (`"clamp"` or `"skip"`) rather than choosing one.
+
+## Design history
+
+- **2026-12-09, proposed** (Steve, Claude). Prompted by a wish for a conventional calendar tile view to inspect and pick dates. The first use is the day of the month for a monthly event. Proposed: build on the existing wrapping grid with a fixed column count rather than a calendar view class; a day-of-month value in iCalendar's form; keep events calendars out of scope; and leave a calendar-system hook for later.
+- **2026-12-09, questions settled** (Steve): the weekday-of-month form later but definitely supported; the grid role from a node hint, not from the column count; "Last day" as a cell after the 31st.
+- **2026-12-09, shared core** (Steve, Claude): to share as much code as possible across uses, every picker is an options node (`SvOptionsNode`) laid out as a grid: temporary cells built from items, the picked value the only stored state, positioned pickers (a month, a year, a block of years) computing their items from a position, and zooming between them. Replaces the separate day-of-month node classes proposed first.
+- **2026-12-10, steps 1–3 built** (Claude, at Steve's go): tests `TestTilesViewGrid` (fixed columns, the spanning cell's column, label cells skipped, the container role) and `TestDayOfMonthField` (made through `Slot.newInspectorField`; picks write the slot and move in place with the same option nodes; ordinals; the note; valid values; label items), and checked in a browser in a minimal strvct app: 7 columns, "Last day" from the 4th column to the row's end, a click and the arrow keys with Enter pick and update the summary, no forced layouts while picking. Differences from the plan: the slot opts in with `setFieldInspectorClassName`, not a slot type; the calendar pickers are listboxes until rows exist for `role="grid"`; a fixed column count does not use `nodeChildrenTileWidth` as a minimum.
+- **2026-12-11, arrows in a picker** (Steve): left and right step through a picker grid's cells in reading order, wrapping between rows, as in a calendar; left from the first cell goes back a column, right from the last stays, Escape goes back from anywhere. Up and down move by row. Decided for later, not built: a grid whose cells open columns (a month of sessions, each day with details) would wrap the same way, with Enter going into the selected cell's column (Enter "acts on the cell": picks in a picker, goes in elsewhere); it waits for the first such grid, since it would change how image grids are entered.
+- **2026-12-11, clearing a pick** (Steve): a second tap on a picked date chose the 15th: the option was unpicked, null written, and the non-nullable slot fell back to its initial value. Now a second tap on the pick clears it only where the slot accepts null (the cell unfills, the summary reads "No selection"); where it does not, the pick stays. A visible "No selection" option was tried first and dropped the same day: no pick is the empty state. Also: cells after a row-filling cell are placed, and reached by the arrow keys, by where they are rather than by their index; option labels are centered exactly; the outline means only "the keyboard cursor is here": it follows the arrow keys onto every cell, the pick included, and a click or tap shows none (`:focus-visible`), while the cursor no longer fills its cell like a pick; picker grids are ruled, with an option to drop their outer lines.
+- **2026-12-10, step 4 built** (Claude, at Steve's go): `TestWeekdayOfMonthField` (made through `Slot.newInspectorField`; the two grids and their items; picks write the slot keeping the other part; the slot moving both picks with the same cells; an unset value; a Sunday week start; summaries and valid values), and checked in a browser at 1100px and 390px: Last then Friday reads "Last Friday", no page errors. Its forced layouts (one per click) all come from `SvRightEdgePanGestureRecognizer` measuring the column under the pointer, which every app has, not from the pickers.
+- **2026-12-09, the UI chooses** (Steve): the presentation may differ by UI; a watch may want Miller columns instead of a grid. So a full date is modeled as a lazy tree of levels (years window, year, month, day) rather than one picker with a position, the nodes give roles only, and each UI draws grids, columns or its own picker from the same nodes.
+- **2026-12-12, steps 5 and 6 built** (Claude, at Steve's go): the date picker with the recommendations accepted that day, then the calendar protocol, which moved step 5's Gregorian arithmetic into `SvGregorianCalendar`. The day-of-month and weekday-of-month pickers stay Gregorian because their iCalendar values are. The plan is complete.
+
+
+---
+
 <!-- Page: docs/Plans/Capabilities & Permissions -->
 Source: /docs/Plans/Capabilities%20%26%20Permissions/
 
@@ -6858,12 +7308,13 @@ Errors are reported in several ways: `console.error()` with emoji prefixes, cont
 
 ### Hand-Kept Promises
 
-Most code that kept its own `fooPromise` for work several callers ask for at once moved to [shared promises](../../Programming%20Idioms/Async%20Patterns/index.html) (2026-11-15). Two copies are left in the framework:
+Done (2026-12-13). Code that kept its own `fooPromise` for work several callers ask for at once moved to [shared promises](../../Programming%20Idioms/Async%20Patterns/index.html) on 2026-11-15, and the last framework copies on 2026-12-13:
 
-- **`SvBlobPool`**: `activeReadsMap` / `activeWritesMap` are the one-at-a-time pattern keyed by hash. `inFlightPromiseNamed("read " + hash, …)` would do it, once it is checked that entries are forgotten on failure as they are now.
-- **`SvWaSound.fetchPromise`**: a load done once.
+- **`SvBlobPool`**: reads and stores by hash are `inFlightPromiseNamed` runs (the `activeReadsMap` / `activeWritesMap` slots are gone).
+- **`SvSyncableJsonGroup.asyncEnsureFetched`**: found in the same sweep. It kept its fetch in a raw ivar behind a check on a *stored* state, so a node saved mid-fetch reloaded as "fetching" and returned `undefined` forever. `TestSharedRunsBlobsAndFetches` covers both.
+- **`SvWaSound.fetchPromise`**, listed here before, is not this pattern: whoever produces the audio hands the sound a promise and settles it.
 
-Not candidates: a promise created empty and settled later by an event (`SvResource.loadDataPromise`, `SvWaContext.setupPromise`, `SvDatabase.setupPromise`, `SvRzSigServerConn.connectPromise`, the `completionPromise` slots).
+Not candidates: a promise created empty and settled later by an event (`SvResource.loadDataPromise`, `SvWaContext.setupPromise`, `SvDatabase.setupPromise`, `SvRzSigServerConn.connectPromise`, the `completionPromise` slots, `SvWaSound.fetchPromise`, `SvOpenAiTtsRequest`'s fetch promise).
 
 ### Theme Value Generation
 
@@ -8011,11 +8462,50 @@ Source: /docs/Plans/Meta%20Plan/
 
 The order to do the other plans in, why, and what should change in them first.
 
-**As of:** 2026-11-23. Every plan page opens with a status line; this page orders them. Steps 1 to 6 are built: 1 to 3 done, 4 (Capabilities & Permissions) and 5's first part (slot constraints) seen working in a browser on 2026-11-19, and 6 (Browser Cleanup) built in all four parts, its compaction coordinator released to production on 2026-11-22. On 2026-11-23 the plans were checked against the code: Browser Cleanup's composable breadcrumbs and auxiliary view had been built on 2026-06-12, as `SvBreadCrumbsView` and the companion, and the plan had not noticed. The steps below follow from that check; all four were built on 2026-11-23, and only a VoiceOver listen is left.
+**As of:** 2026-12-15. Every plan page opens with a status line; this page orders them. Since 12-13: Records Server step 6 was merged and was in undreamedof.ai's production by 12-15; a singleton's `clone()` no longer re-initializes its shared instance (it had emptied `SvBlobPool`'s open database); and the AI tools were cleaned up and object messages moved into the framework (see [AI tools and object messages](#ai-tools-and-object-messages-done-2026-12-15) below). The 2026-11-23 steps are all built (only a VoiceOver listen is left); see [below](#done-the-2026-11-23-steps). Since then: [Calendar Views](../Calendar%20Views/) was proposed and built in full (2026-12-09 to 12-12); [Records Server](../Records%20Server/) was agreed (2026-12-01), and its steps 1 to 5 were built (2026-12-13); client transactions went on by default (2026-12-01); five framework plans moved here from the app's plans (2026-12-04: Table Arrangement, Navigation Feedback, Sv Companion View, Boot Loading View, Summary Format); and the last two hand-kept promises were converted (2026-12-13), one of them hiding a bug. The plans were checked against the code and history on 2026-12-13 for this update.
 
 ## Next Steps
 
-Chosen 2026-11-23, in this order. The 2026-11-18 set (A to C) is [below](#done-the-2026-11-18-steps).
+Chosen 2026-12-13, in this order. The 2026-11-23 set is [below](#done-the-2026-11-23-steps), and the 2026-11-18 set (A to C) [after it](#done-the-2026-11-18-steps).
+
+### 1. Records Server, steps 1 to 3 (done 2026-12-13)
+
+[Records Server](../Records%20Server/) is agreed and is the largest gap between what strvct claims and what someone else can use: the client syncs records through a protocol that only undreamedof.ai's server speaks, and nothing outside the app says what a correct server is. Its first three steps make that true without touching production storage:
+
+1. **The protocol page and `records-info`**: the protocol written down as it is, and a route that names its version and features.
+2. **The conformance suite**, ported from the app's `recordsContract.test.js` and proved against the app's backings before anything is built on it.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend**, with a headless strvct test that opens, commits and reads a pool through them.
+
+**All three were built on 2026-12-13.** The protocol is written down (Persistence/Records Protocol), and `records-info` is on both servers. The conformance suite passes on undreamedof.ai's Firestore and Spanner backings and on strvct's own SQLite server, over HTTP. A strvct object pool syncs through that server end to end. `node:sqlite` works on Node 22, with an "experimental" warning. Step 4, watch, followed the same day: `records-watch` streams versions over Server-Sent Events, and the client has pool-version sources for watching and for polling. Step 5, blobs, followed. The server stores blobs as files by their hash, with the same routes as undreamedof.ai's server, so `SvFsClient` works against it unchanged, and blob GC runs from the references commits record. Step 6, the Spanner extraction, followed on Steve's go. strvct's server has a Spanner storage, and undreamedof.ai's Spanner backing now runs on strvct's core, so production records go through one implementation. The conformance suite passes on SQLite, Spanner and the app's emulator-only Firestore backing.
+
+### AI tools and object messages (done 2026-12-15)
+
+Not one of the steps chosen on 12-13; Steve asked for it after the `SvBlobPool` fix. It is described in [AI Services](../../Services/AI%20Services/).
+
+- **Cleanup** (2026-12-14). A tool's options are declared in one place on its method, each with a stated default (`setToolTiming("stream"|"completion")`, blocking, silent success or error, externally completed). A tool method may return its result. The toolkit's contract with its conversation is a protocol (`SvToolKitConversationProtocol`). The two loop guards share `SvRepeatGuard`. `SvToolCall` and `SvAssistantToolKit` were split into categories, and dead methods were removed. An unknown tool is refused with the list of tools instead of throwing, and a tool result's `extraMessage` reaches the AI again; it had been dropped since September 2025.
+- **Object messages** (2026-12-14). An action on a model object is a message to that object. It is still a tool call, through the app's `sendObjectMessage` verb (`setIsObjectMessageVerb(true)`), with the call's schema checked as usual. A method is a message when its `callableBy` includes `"ai"`. `SvObjectMessageDispatcher` finds the target by `jsonId` under the assistant's root, checks the method and the args against the target type's declared messages, and settles the call. Each refusal says what was wrong and what would have worked. Options declared on a message method apply to its call.
+- **Required arguments** (2026-12-15). A message's declared parameters are required unless declared with `addOptionalParameter`, so a missing one is refused, by name, before the method runs. Ordinary tools followed on 12-15, with Steve's go: a tool's parameters are required unless declared optional, its definition lists them, and a call that leaves one out, or names a parameter the tool does not declare, is refused before the method runs. Twelve app parameters and one framework parameter that tools may be sent without were declared optional; the app's `TestToolParameters` checks every tool.
+
+The tests are `TestToolCallPipeline` (56 checks) in strvct, and the app's object-message tests, including a check that every parameter described as OPTIONAL is declared optional. A smoke test in the app passed on 2026-12-14, with calls injected through the real stream parser. The cleanup and object messages are in undreamedof.ai's production (main 9a00a3fb, by 12-15). The required arguments (main 6d80d93e) are on dev, where a playtest passed on 2026-12-15: a real GM at a server-hosted table sent 20 object messages of its own choosing (enterCharacters, ensureArtwork, layoutScene, spawn with its optional args left out, moveTo, transfer, advance), and all succeeded. Not yet sent by a real GM: the door messages, the character choice, and any refusal. Their production release waits on Steve.
+
+### 2. Navigation Feedback: measure first
+
+[Navigation Feedback](../Navigation%20Feedback/): a tap paints nothing until the next column is built, so a slow column looks like a dropped tap. The design is written; what is missing is a measurement of where the time goes, and the plan says the simplest fix is ruled out by deep navigation being synchronous. Measure the slow taps in the app first, then choose the fix. Every strvct app meets this.
+
+### 3. A VoiceOver listen (Steve)
+
+The navigation announcements and the breadcrumbs' `aria-current` (2026-11-23) are checked in Chromium but not heard. It needs a person with a screen reader, so it is listed here to stay visible; see [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/#navigation-announcement-mechanism).
+
+### Not next
+
+- **Calendar Views in the app**: the scheduler that uses the pickers is Dean's, in undreamedof.ai. A second calendar waits for an app that needs one.
+- **Table Arrangement**: the design is proposed with open questions, and its first use (a character's inventory) is the app's; take it up with that case.
+- **The Contacts case study** can run any time as a gap-finder; the Example App walkthrough (2026-12-10) covers some of the same ground.
+- As before: slot constraints where a wrong value is seen, promise-wrapped slots when a first user appears, the rest of compaction part D and the companion's hints when cases need them, and a review of compaction C and D whenever a reviewer is free.
+
+## Done: the 2026-11-23 steps
+
+All four were built on 2026-11-23, in this order.
 
 ### 1. Put back what the 2026-11-23 check found broken or stale — done (2026-11-23)
 
@@ -8044,11 +8534,11 @@ The first feature in [Accessibility Testing & Tuning](../Accessibility%20Testing
 
 What was planned: `setNodeTilesViewClass()` and the first grid. It waits on nothing (decided 2026-11-20), and the manual accessibility passes and the Photo Gallery case study wait on it. Its ARIA roles come with it.
 
-### Not next
+### What was "not next" then
 
-More slot constraints are declared where a wrong value is seen, not as a project (each is a decision about stored data). The two hand-kept promises in [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises) wait until their files are changed. Promise-wrapped slots wait for a first user. The rest of the compaction coordinator's part D, and the companion's missing hints, wait for a case that needs them. A review of compaction parts C and D, which shipped without one, is welcome whenever a reviewer is free; its questions are in [For the next pass](../Compaction%20Coordinator/#for-the-next-pass).
+More slot constraints are declared where a wrong value is seen, not as a project (each is a decision about stored data). The two hand-kept promises in [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises) waited until their files were changed (converted 2026-12-13). Promise-wrapped slots wait for a first user. The rest of the compaction coordinator's part D, and the companion's missing hints, wait for a case that needs them. A review of compaction parts C and D, which shipped without one, is welcome whenever a reviewer is free; its questions are in [For the next pass](../Compaction%20Coordinator/#for-the-next-pass).
 
-### Done: the 2026-11-18 steps
+## Done: the 2026-11-18 steps
 
 - **A. A browser pass over steps 2 to 5** (2026-11-19). Run against `just launch` and the deployed dev project, in Playwright specs that cost nothing to rerun: `hosted-table-invite-signup`, `meta-plan-step-a`, `editability-browser-pass` and `editability-views-browser-pass`. It found and fixed an empty catalog under `just launch` (since 2026-11-13) and Cmd+D duplicating into a read-only list; `TestEditabilityInViews` now also fails on a view method that changes a node's list without asking. It showed that a player cannot reach the catalog's nodes or a character's raw number fields by hand, so for players the view refusals and a field's error sentence are a second line behind the server's refusal and the patch preflight. **Still unseen:** a failed fetch from Cloud Storage rather than the local pool (needs a deployed project), and the narrated-sentence highlight during real narration.
 - **B. App names.** Carried forward as step 2 above.
@@ -8062,7 +8552,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Lazy Slots](../Lazy%20Slots/) | Shipped | Rewritten to describe what shipped; a few items remain. |
 | [Async Final Initialization](../Async%20Final%20Initialization/) | Closed | Its main case was solved by manifests and then lazy loading. |
 | [Naked Objects Issues](../Naked%20Objects%20Issues/) | Done | Every listed class moved; seen in a browser 2026-11-19. App class names were taken out of framework code (2026-11-18), and `TestUndefinedClassNames` keeps them out (2026-11-23). The prompt example is now neutral (2026-11-23). |
-| [Cleanup Notes](../Cleanup%20Notes/) | Opportunistic | The runtime-risk items are fixed; the rest are for when a file is being changed anyway, including the two hand-kept promises. |
+| [Cleanup Notes](../Cleanup%20Notes/) | Opportunistic | The runtime-risk items are fixed, and the hand-kept promises converted (2026-12-13); the rest are for when a file is being changed anyway. |
 | [Promise-Wrapped Slots](../Promise-Wrapped%20Slots/) | Core done, unused | One shared promise per value, retry after failure, recompute on a dependency change; no slot uses it yet. |
 | [Capabilities & Permissions](../Capabilities%20%26%20Permissions/) | Built, seen in a browser | Every view edit path asks the editability cascade; the server says who may write; a refused commit reloads and says so. Read, share and create hooks wait for a need. Not yet run on the Spanner backing. |
 | [JSON Schema](../JSON%20Schema/) | Slot constraints built | A slot's `minimum`, `maxLength`, `pattern` and the rest reach the schema, the field's error text, ARIA and a refused AI patch. The app declares its first few. Class-level keywords and type unions are left. |
@@ -8070,6 +8560,14 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Compaction Coordinator](../Compaction%20Coordinator/) | Released | Parts A to D in production 2026-11-22; C and D had no outside review. The rest of part D waits for cases. |
 | [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
+| [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
+| [Records Server](../Records%20Server/) | Steps 1 to 6 built 2026-12-13 | In undreamedof.ai's production by 2026-12-15: its records go through the shared core. Next: a Spanner notifier, if several servers need watch. |
+| [AI Services](../../Services/AI%20Services/) (tools and object messages) | Built 2026-12-14 to 12-15 | No plan page; see [above](#ai-tools-and-object-messages-done-2026-12-15). Ordinary tools got required parameters on 12-15. |
+| [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
+| [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
+| [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
+| [Boot Loading View](../Boot%20Loading%20View/) | Shipped | In production; its deferred items stay deferred. |
+| [Summary Format](../Summary%20Format/) | Phase 1 shipped | Template rendering (2026-08-06); the structured editor is not started. |
 | [Case Studies](../Case%20Studies/) | Later | Contacts can run early. |
 | [Emergent Capabilities](../Emergent%20Capabilities/) | Ideas | Each candidate now points to the plan that takes it. |
 | [Async Navigation](../Async%20Navigation/), [Graph Database](../Graph%20Database/) | Directions | No work planned. |
@@ -8093,7 +8591,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 
 The rest of Cleanup Notes is for when a file is being changed anyway.
 
-**Shared promises (2026-11-15), which came out of this step.** Finishing the slot feature raised the question of the code that hand-kept a `fooPromise` for work several callers ask for at once. An audit of those copies found each had something wrong (a failure cached forever, a retry that never ran, a finished run clearing a newer one, an unhandled second rejection, work that carried on after being abandoned). `Object_sharedPromises.js` now gives every object three helpers (once, one at a time, fresh), and 23 hand-written copies in the framework and the app moved onto them. See [Async Patterns](../../Programming%20Idioms/Async%20Patterns/index.html). Two framework copies are left, listed in [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises).
+**Shared promises (2026-11-15), which came out of this step.** Finishing the slot feature raised the question of the code that hand-kept a `fooPromise` for work several callers ask for at once. An audit of those copies found each had something wrong (a failure cached forever, a retry that never ran, a finished run clearing a newer one, an unhandled second rejection, work that carried on after being abandoned). `Object_sharedPromises.js` now gives every object three helpers (once, one at a time, fresh), and 23 hand-written copies in the framework and the app moved onto them. See [Async Patterns](../../Programming%20Idioms/Async%20Patterns/index.html). The last two framework copies were converted on 2026-12-13 (`SvBlobPool`; `SvSyncableJsonGroup`, whose stored "fetching" state left a node saved mid-fetch never fetching); see [Cleanup Notes](../Cleanup%20Notes/#hand-kept-promises).
 
 ### 4. Capabilities & Permissions — built (2026-11-17), seen in a browser (2026-11-19)
 
@@ -8438,6 +8936,166 @@ If a promise-wrapped slot is also stored (`setShouldStoreSlot(true)`), the persi
 - How should promise-wrapped slots interact with JSON serialization — should derived values be excluded from `serializeToJson()` by default?
 - Could the dependency system be extended to handle multiple dependencies or dependency chains?
 - When the setter assigns a value while a computation is running, the computation's result replaces it. Should the assigned value win instead?
+
+
+---
+
+<!-- Page: docs/Plans/Records Server -->
+Source: /docs/Plans/Records%20Server/
+
+# Records Server
+
+A reference server for SvCloudRecordStore's protocol, so a strvct app can sync records without writing its own.
+
+**Status:** agreed 2026-12-01; steps 1 to 6 done 2026-12-13 (step 6, Spanner, on Steve's go that day). In undreamedof.ai's production by 2026-12-15, so production records go through the shared core. The singleton fix that kept `SvBlobPool`'s database from being emptied by a second `clone()` went with it. Agreed (Steve, 2026-12-01): the first example backing is cheap and local, with Spanner second; the server lives in its own top-level folder in strvct, apart from the client framework; the protocol gets a version before anyone else builds against it; the live-update design and the recommendations on the former open questions are accepted.
+
+## Why
+
+`SvCloudRecordStore` syncs an object pool as records through a small server protocol (`records-open`, `records-changes`, `records-children`, `records-roots`, `records-scope-roots`, `records-commit`, `records-limits`). strvct defines the protocol and the client, but no server. undreamedof.ai has one, as Firebase Cloud Functions over Cloud Spanner (Firestore locally), and it lives in that app. So today the records path cannot be used by anyone else without writing a server from scratch, and nothing outside the app checks that a server is correct.
+
+## What exists (checked 2026-12-01, in undreamedof.ai)
+
+- **The client:** `SvCloudRecordStore` reaches its server through a `backend` that answers `callFunction(name, args)`. The app supplies that backend.
+- **The server:** `records.js` (70 lines) picks a backing; `recordsShared.js` (240) holds the checks on what a client may send and the authorization; `recordsSpanner.js` (514) and `recordsFirestore.js` (523) are the two backings; `_blobHashes.js` (44) finds the blob hashes in a payload for `BlobRefs`.
+- **A contract test:** `recordsContract.test.js` (283) runs the same checks against both backings. It is the nearest thing to a definition of a correct server.
+- **What is app-specific in the Spanner backing:** authorization reads scope memberships from Firestore; the caller's id comes from Firebase Auth; timestamps are Firestore `Timestamp`s; the project id comes from Firebase. The rest (pools with a version, rows interleaved under their pool, one transaction per commit, `BlobRefs` for blob GC) is general.
+
+## Shape
+
+A top-level `server/` folder in strvct, Node only, not loaded through `_imports.json`, with its own dependencies:
+
+```
+server/records/
+  core/          the routes, the checks on what a client may send, the commit protocol
+                 (version compare, writes, deletes, receipt), blob references
+  storage/       one adapter per database: sqlite first, spanner second
+  auth/          the authorization plug-in, with a dev authorizer (one local user)
+  http/          a plain HTTP JSON server: POST /records/<route>
+  conformance/   the protocol's test suite, run against any adapter
+```
+
+Two plug-ins keep the core general:
+
+- **Storage adapter:** open a pool, read changes since a version, read children and root rows, and commit inside one transaction (read the version, compare, write rows and blob references, bump the version, write the receipt).
+- **Authorizer:** who the caller is, whether they may read or write a scope, and which scope a new pool belongs to. undreamedof.ai's Firestore-scope authorizer stays in the app.
+
+And one client piece in strvct's library: an HTTP backend that answers `callFunction(name, args)` by posting to the server, so `SvCloudRecordStore` works against it unchanged.
+
+**First backing: SQLite.** Cheap and local, so anyone can run a strvct app with cloud records on a laptop. Node's built-in `node:sqlite` avoids a native dependency if its Node version is acceptable (open question). **Second: Spanner**, mostly extracted from undreamedof.ai's, after which the app's functions use the shared core with its own authorizer: one implementation, not an example that drifts from production. Postgres is a likely third, not planned.
+
+## Protocol versioning
+
+- A `records-info` route returns `{ protocolVersion, features, limits }`, absorbing `records-limits` (kept as an alias until the app's server and client have both moved).
+- `protocolVersion` is a major number. Adding a field or a route does not bump it; removing or changing the meaning of one does. A client refuses a server whose major version it does not know, with an error that says so.
+- `features` names optional parts (`"watch"`, below), so a client knows what it may use without trying it.
+- The protocol is written up as a page in Persistence (routes, shapes, errors, limits, versioning), and the conformance suite is its executable form.
+
+## Live updates
+
+Today a guest learns of a commit from the host's `poolVersion` notice on undreamedof.ai's own bus, or by pulling `records-changes` after a gap (`SvObjectPool_replica`). A standalone server needs its own way to tell clients. Proposed:
+
+- **Notices carry versions, not rows.** A notice says only "pool P is now at version V". A client holding an older version pulls `records-changes` since its version, which already handles gaps and `reloadRequired`. Authorization then stays in one place (the read), notices are small, and a lost or repeated notice does no harm.
+- **The server offers `records-watch`** (feature `"watch"`): a client names the pools it holds, the server checks it may read each, and streams `{ poolId, version }` as commits land. Server-Sent Events as the reference transport: one-way is all it needs, it is plain HTTP through proxies, and it reconnects on its own. On every reconnect the client pulls since its version for each watched pool, so a gap heals without the server remembering anything.
+- **Inside the server, a notifier plug-in** publishes each commit: in-process for one server (the SQLite example); a database's own feed for several (Postgres `LISTEN`/`NOTIFY`, Spanner change streams).
+- **On the client, a pool-version source protocol** with three implementations: polling `records-changes` (the fallback, with backoff), the server's watch, and one the app supplies. undreamedof.ai keeps its bus as the source and changes nothing: its notices can also carry rows inline for speed, which the protocol does not need to require.
+
+## Steps
+
+1. **The protocol page and `records-info`.** Write the protocol down as it is; add `records-info` to the client and to undreamedof.ai's server. **Done 2026-12-13.** The page is Persistence/Records Protocol. `records-info` answers `{ protocolVersion: 1, features: [], limits }` on undreamedof.ai's server (`records.js recordsInfo`, with a contract test), which keeps `records-limits` for older clients. `SvCloudRecordStore` asks `records-info` before its first commit, falls back to `records-limits` (read as version 1, no features) for an older server, and once a server names a major version it does not know, refuses every later call with `unsupported-protocol-version` (`TestRecordsServerInfo`). Writing it down found two stale things, both fixed: Cloud Object Pools still described staged commits (removed when the backing moved to Spanner), and a server comment still named a `"busy"` commit status.
+2. **The conformance suite.** Port `recordsContract.test.js` into `server/records/conformance`, runnable against any adapter, and prove it against undreamedof.ai's Firestore and Spanner backings before anything new is built on it. **Done 2026-12-13.** `server/records/conformance/recordsConformance.js` has 18 cases and no dependencies. It calls a server only through `callFunction(name, args)`, as the client does, and a harness supplies scope membership (`grant`, `makePublic`, `homeScopeOf`) and `reset`. It can run in plain Node (`runConformance`) or under a test framework (`conformanceCases`). undreamedof.ai runs it on both backings (`recordsConformance.test.js`), and both pass: Spanner on the emulator. To test the routes' real answers, the app's records routes now go through one table, `nodes/recordsApi.js`, which both the HTTP routes and the harness use; `recordsRoutes.test.js` covers the HTTP layer. The contract-test cases the suite now covers were removed from `recordsContract.test.js`, which keeps what the protocol does not cover: trusted reads, blob references, and deleting the pools of Nodes. A check with deliberately broken validation showed the suite catches it. Beyond the old contract test, it adds: every route refusing a caller who is not signed in, each server-owned column refused on its own, a commit exactly at the limit, `create.scopeId`, a public scope's listing, a paired commit naming one pool twice, and `records-delete-pool`.
+3. **The core, the SQLite adapter, the dev authorizer, the HTTP server and the client's HTTP backend.** A headless strvct test opens, commits and reads a pool through them, and the conformance suite passes. **Done 2026-12-13.** In `server/records/` (README there):
+    - `core/RecordsService` holds the routes, the checks and the commit protocol.
+    - `storage/SqliteRecordsStorage` is on `node:sqlite`. node:sqlite is synchronous on one connection, so every call goes through one queue, and a transaction holds it from BEGIN to COMMIT.
+    - `auth/ScopeAuthorizer` keeps scope roles in the server's own tables, and a user owns their home scope.
+    - `auth/identities` has `DevIdentity` (one local user, loopback only) and `TokenIdentity` (bearer tokens).
+    - `http/RecordsHttpServer` serves `POST /records/<route>`, with CORS for listed origins.
+    - `run.js` is a dev server.
+
+    The client side is `SvRecordsHttpBackend`.
+
+    Two tests cover it. `TestRecordsServerConformance` runs the suite over HTTP through the backend: 18 of 18 pass. Breaking receipts and the conflict check made three cases fail. `TestRecordsServer` (16 checks):
+    - syncs a real object pool to a second device and back;
+    - reads just the change;
+    - lists the scope;
+    - checks that blob references are recorded;
+    - restarts the server on the same file;
+    - sends twelve concurrent creates of one pool: one commits, eleven conflict;
+    - checks the HTTP layer's refusals and CORS.
+
+    The planned split of the authorizer in two shows here. *Who the caller is* belongs to the HTTP layer (an identity). *What they may do* is the authorizer's business. So the JWT authorizer becomes a JWT identity over the same `ScopeAuthorizer`.
+4. **Watch.** `records-watch` over SSE with the in-process notifier; the client's pool-version source, with polling and watch. **Done 2026-12-13.** The route is on the Records Protocol page.
+    - On the server, `core/InProcessNotifier` is told of each pool a commit moves, after the transaction commits. `RecordsService.openWatch` answers the watched pools' versions and relays later notices for the scopes the caller may read. `RecordsHttpServer` streams it.
+    - The stream is a POST read with `fetch`, not `EventSource`, because `EventSource` can only GET and cannot send a token. So the client reconnects itself.
+    - The stream's first event gives every watched pool's version, so a client that reconnects learns what it missed from that event and pulls only the pools that moved.
+    - On the client, there is `SvPoolVersionSource`, which an app can feed itself, with its delegate protocol, plus `SvPollingPoolVersionSource` and `SvWatchPoolVersionSource`. `SvRecordsHttpBackend.asyncWatch` reads the stream.
+    - Polling reads `records-roots`, 100 pools a call, rather than `records-changes` once per pool. The plan had named `records-changes`.
+
+    `TestRecordsWatch` (16 checks) covers:
+    - a commit told and pulled;
+    - a gap healed on connect;
+    - a pool told when it is created;
+    - refusals for another user's scope;
+    - the stream reopening for a new pool, and after the server restarts;
+    - a stopped watch leaving no listener behind;
+    - polling, and its backoff;
+    - a source fed by the app.
+
+    Turning off the notifier failed 4 checks. Turning off the read check failed 2. The test also found a bug: closing the server hung while a client watched, because an ended stream's socket stayed open as a keep-alive connection. Watch sockets are now destroyed on close.
+5. **Blobs.** The content-addressed routes on files on disk, the client's blob backend for them, and blob GC from `BlobRefs`. **Done 2026-12-13.** The routes are on the Records Protocol page (Blobs).
+    - **Routes:** the plan's "has, get and put by hash" became the routes undreamedof.ai's server already answers, with the same answers: `has-blobs`, `upload-blob`, `blob-upload-url` and `finalize-blob`. `SvFsClient` then works against either server unchanged.
+    - **Server:** `core/BlobService` holds the routes, the signed upload URLs and GC. `blobs/FileBlobStore` writes each file under its hash only after the bytes hash to it. A `blobs` table in the SQLite storage holds the size, type and GC mark.
+    - **Client:** `SvRecordsServerFsBackend` is the `SvFsBackend` for this server.
+    - **Reading needs only the hash,** as undreamedof.ai's storage rules already decide. So `GET <base>/blobs/<hash>` takes no token.
+    - **GC** is the app's two-phase sweep. `run.js` sweeps hourly.
+
+    `TestRecordsBlobs` (22 checks) covers:
+    - an image a document names goes up by the signed PUT and comes back on another device with no token;
+    - `has-blobs` and `upload-blob`;
+    - eight refusals;
+    - blobs surviving a restart;
+    - GC: marking, deleting after the grace period, unmarking, and a deleted pool's blobs.
+
+    Turning off the hash check failed 1 check, the signature check 2, and GC's reference check 4.
+
+    Two things came out of it:
+    - `TestRecordsWatch` still hung sometimes, now 3 runs in 10 under load. A watch that was still opening when the server began to close opened afterwards, and held the close open. It is now cut, and a 2-second backstop cuts whatever is left. Timed, the closes finish in under 400 ms without the backstop.
+    - Opening the home pool after the shared `SvBlobPool` was already open under another name emptied it, in the test's order. **Found and fixed 2026-12-14**, and it was not only a test-order problem. `clone()` on a singleton whose shared instance existed answered that instance but ran `init()` on it again. `SvObjectPool`'s `init` cloned `SvBlobPool`, so every pool made while the home pool was open, including each child pool and so each cloud document opened, gave the open blob pool a new, unopened folder. Its blobs then read as missing, and later writes and collections went to that folder.
+        - **The fix is in `ProtoClass.clone()`:** a singleton that exists is answered as it is, as `instanceFromRecordInStore()` already did. `SvObjectPool` asks for `SvBlobPool.shared()`. A home pool opening under a new name closes the shared blob pool and reopens it under that name, instead of renaming it while open.
+        - **Tests:** a fresh shared instance is now asked for by name, `newShared()`; 18 tests that reopened a store through `SvPersistentObjectPool.clone()` use it. `TestSingletonCloneKeepsState` fails 6 of 8 checks without the fix. The full headless suite passes, 101 of 101.
+
+    The conformance suite does not cover blobs: running it on undreamedof.ai's server would need the Storage emulator.
+6. **Spanner.** Extract the adapter from undreamedof.ai's; the app's functions move onto the core with their Firestore-scope authorizer; the suite passes on both. This step changes production storage code and needs its own go. **Done 2026-12-13**, on Steve's go.
+    - **strvct:** `storage/SpannerRecordsStorage` answers the core's storage calls on Spanner. Its tables, indexes and queries are the app's, unchanged, so production data needs no migration. It takes the database from its caller, so strvct gains no dependency. It also answers the unchecked reads the app's admin tools and blob GC use.
+    - **The core** gained one thing: the pool `putPool` writes says `isNew` when the commit creates it, so Spanner sets `created_at` once.
+    - **undreamedof.ai:** `recordsSpanner.js` is now the core over that storage. What stays in the app is what is the app's: the Firestore-scope authorizer, the database from its settings, deleting the pools of Nodes documents, and trusted rows in its stored shape, with Firestore `Timestamp`s. Every other module calls it as before. Deployed, the functions reach strvct's files through the copy their predeploy hook already makes (`vendor/`); `strvctRecordsServer.js` finds them. A deploy that skips the hook (`just fast-deploy`) uses the copy already there.
+    - **Behavior** is the same, with three small differences. A commit's payloads are now capped at 16 MB in total, which the core checks and the app's backing did not; the request limit stopped larger ones before. An expired receipt is no longer answered while it waits for Spanner's deletion policy. A request that is not a conflict or a retry now commits a transaction with nothing written, rather than rolling one back.
+    - **Tests**, on the Spanner emulator:
+        - the conformance suite passes on all three backings: 18 of 18 each;
+        - the app's contract tests pass on both of its backings: trusted reads, blob references, and deleting the pools of Nodes;
+        - all 87 of the app's records tests pass.
+    - **Checks:**
+        - Breaking the receipt lookup failed 2 cases, and keeping old blob references failed 1.
+        - Ordering children by id failed none. The suite's children case had each order key sort the same way as its id. It now uses keys that sort differently from the ids, and the break fails it.
+        - Checked directly: `created_at` is set on create and kept on update.
+
+    Left as they were: the app's Firestore backing, which is for the emulators only, and a Spanner notifier (change streams). The app tells clients of commits over its own bus.
+
+## Decisions on the former open questions (Claude's recommendations, accepted by Steve 2026-12-01)
+
+- **Node version: 22**, the version undreamedof.ai's functions already run (`"engines": { "node": "22" }`). `node:sqlite` works there (checked on 22.23: `DatabaseSync` loads, with an "experimental" warning). Use it and accept the warning; the SQLite adapter is small, so moving to `better-sqlite3` is cheap if the built-in API changes.
+- **Authorizers: two ship.** A dev authorizer: one local user, and it refuses connections that are not from loopback, so it cannot be exposed by accident. A token authorizer: verifies a JWT on each request (a shared secret, or a JWKS url), takes the user id from `sub`, and reads scope memberships (scope, user, role) from a table in the server's own database. Firebase ID tokens are JWTs with a JWKS url, so the same authorizer can check them.
+- **Scopes stay in the protocol.** `scopeId`, the owner and placement are how strvct organizes pools (`records-scope-roots`, folders by placement), so they are general. Who belongs to a scope, and with which role, is the authorizer's business, not the protocol's.
+- **Repo only at first.** Publish as an npm package once the protocol is at version 1 and the conformance suite passes on two adapters (SQLite and Spanner).
+- **Blobs need a reference server too,** or the example cannot run a real app: a record names blob hashes that the client must fetch. A minimal content-addressed route set (has, get and put by hash) on files on disk, under the same authorizer; blob GC uses the core's `BlobRefs`. It is step 5 below, after watch, so the records path is proven first.
+
+## Design history
+
+
+- **2026-12-01, proposed** (Steve, Claude): prompted by the question whether strvct uses Spanner. It does not; undreamedof.ai's server does, behind the protocol. Agreed: a local backing first, Spanner second, a separate top-level server folder, a versioned protocol. Proposed here: version notices and a pull, a watch route over SSE, and a client-side source protocol that lets an app keep its own bus.
+- **2026-12-01, open questions settled** (Steve): use Claude's recommendations — Node 22 with `node:sqlite`, a dev and a token authorizer, scopes in the protocol and memberships in the authorizer, repo only until version 1, and a blob reference server as a step of its own.
+- **2026-12-13, step 1 built** (Claude): the protocol page and `records-info`. Reads sent before the info arrives are not held back by an unknown version; holding every read for it would add a round trip to every startup.
+- **2026-12-13, step 2 built** (Claude): the conformance suite, passing on both of undreamedof.ai's backings. Blob references stay out of it until step 5 makes blobs part of the protocol.
+- **2026-12-13, step 3 built** (Claude): the reference server on SQLite and the client's HTTP backend. Identity and authorization are split: an identity says who the caller is, and the authorizer says what they may do. Tombstones are never pruned yet, so `minDeltaVersion` stays 0.
 
 
 ---
@@ -10999,10 +11657,10 @@ Framework architecture for multi-provider AI integration, streaming execution, t
 
 Strvct provides a comprehensive, multi-provider AI infrastructure built directly into the framework. Unlike traditional applications where AI integration requires writing bespoke API wrappers, per-screen tool specifications, and custom JSON serializers, Strvct's **Naked Objects** architecture makes the entire domain model **natively AI-operable** out of the box.
 
-Because every domain class declares instance properties as **slots** with metadata annotations (`slotType`, `canEditInspection`, `isSubnodeField`), Strvct exposes a universal AI tool surface consisting of just two generic, constant-size functions:
+Because every domain class declares its properties as **slots** with metadata (`slotType`, `canEditInspection`, `isSubnodeField`), and its methods can be described the same way, the AI acts on the model through a small, constant surface rather than a tool per screen:
 
-1. **`schema-fetch`**: Inspects slot metadata to generate JSON schemas for any domain class or live object instance.
-2. **`apply-patch`**: Validates and applies JSON patch payloads to mutate properties or update child relationships on live domain objects.
+1. **Patches**: JSON Patch (RFC 6902) applied to a node (`applyJsonPatches`), validated by its slots, to set values in bulk.
+2. **Object messages**: one verb that sends a message to an object, addressed by its `jsonId`, for anything the object should decide: a query it computes, an action whose rules it owns. See [Object Messages](#object-messages).
 
 <svg viewBox="0 0 820 230" width="820" xmlns="http://www.w3.org/2000/svg">
   <style>
@@ -11028,7 +11686,7 @@ Because every domain class declares instance properties as **slots** with metada
 
   <rect class="fill" x="290" y="20" width="240" height="50"/>
   <text x="305" y="38" class="b">Generic Tool Surface</text>
-  <text x="305" y="56" class="dim">schema-fetch &amp; apply-patch</text>
+  <text x="305" y="56" class="dim">patches &amp; object messages</text>
 
   <!-- Straight Down Flow to Annotation Bridge -->
   <line class="flow" x1="410" y1="70" x2="410" y2="95" marker-end="url(#aai)"/>
@@ -11060,7 +11718,7 @@ Because every domain class declares instance properties as **slots** with metada
   <text x="570" y="206" class="dim">Deferred notifications</text>
 </svg>
 
-This tool surface remains **constant in size** whether an application contains 5 domain classes or 500. When an AI agent generates an invalid patch, the framework's rejected response returns the slot schema, enabling the LLM to self-correct in real time.
+The tools stay the same whether an application has 5 domain classes or 500; what grows is each type's list of messages, generated from its methods. A refused patch or message is answered with what was wrong, so the model can correct it in its next call.
 
 ---
 
@@ -11128,13 +11786,13 @@ Authentication is resolved via `apiKeyOrUserAuthToken()`:
 
 - `modelName`: Standard provider model identifier string.
 - `inputTokenLimit` / `outputTokenLimit`: Context window limits.
-- Capability Flags: `supportsTemperature`, `supportsTopP`, `supportsImageGeneration`, `supportsVideoGeneration`, `supportsTools`.
+- Capability flags: `supportsTemperature`, `supportsTopP`.
 
-The global `Services` node provides global helper methods to query models across all registered providers:
+The global `SvServices` node provides helper methods to query models across all registered providers:
 
 ```javascript
-const models = Services.shared().aiServices().chatModels();
-const model  = Services.shared().aiServices().chatModelWithName("claude-3-5-sonnet");
+const models = SvServices.shared().chatModels();
+const model  = SvServices.shared().chatModelWithName("claude-3-5-sonnet");
 ```
 
 ---
@@ -11170,7 +11828,7 @@ Structured tool calling is coordinated by `SvAssistantToolKit`:
   <!-- Row 1: 2 Boxes (w: 240, h: 50) -->
   <rect class="box" x="140" y="20" width="240" height="50"/>
   <text x="155" y="38" class="b">AI Response Stream</text>
-  <text x="155" y="56" class="dim">&lt;tool-call name="rollDice"&gt;</text>
+  <text x="155" y="56" class="dim">&lt;tool-call&gt; { "toolName": … }</text>
 
   <line class="flow" x1="380" y1="45" x2="440" y2="45" marker-end="url(#atk)"/>
 
@@ -11195,21 +11853,107 @@ Structured tool calling is coordinated by `SvAssistantToolKit`:
   <text x="455" y="138" class="dim">Mutates live domain nodes</text>
 </svg>
 
-### 1. Tool Registration
-Methods on model nodes are marked as toolable during slot setup:
+### 1. Declaring a tool
+
+A method on a node becomes a tool with `setIsToolable(true)`, described on the method itself (`Function_ideal.js`):
 
 ```javascript
-const tool = this.methodNamed("rollDice");
-tool.setDescription("Roll dice for a combat check");
-tool.addParameter("notation", "String", "Standard dice notation like 2d6+3");
-tool.setIsToolable(true);
+initPrototypeToolSlots () {
+    const tool = this.methodNamed("rollRequest");
+    tool.setDescription("Asks the player to roll dice for a check.");
+    tool.addParameter("notation", "string", "Dice notation, like 2d6+3");
+    tool.setReturnTypes(["object"]);
+    tool.setIsToolable(true);
+    tool.setIsSilentSuccess(false); // send the result back to the AI
+}
 ```
 
-### 2. Execution Timing Phases
-Tools execute at specific points in the response lifecycle:
-- **Streaming Phase (`onStreamData`):** Executes in real time while tokens arrive (e.g., playing a sound effect or triggering a UI animation).
-- **Completion Phase (`onRequestComplete`):** Executes after the full response is validated (e.g., applying state mutations to domain nodes).
-- **Narration Phase (`onPlayback`):** Executes synchronized with Text-To-Speech (TTS) voice audio playback.
+A parameter's type is a JSON Schema primitive (`"string"`, `"number"`, `"integer"`, `"boolean"`, `"object"`, `"array"`, `"null"`) or the name of a class, whose JSON schema is referenced. `addParameterWithNameAndDict` takes a raw schema. A parameter is required unless declared with `addOptionalParameter` (or `"optional": true` in a raw dict); the tool's definition lists the required ones, and allows no others. The owner registers its tools with its conversation's toolkit: `toolDefinitions().addToolsForInstance(this)`.
+
+The options, and what each is when not set:
+
+| Option | Default |
+|---|---|
+| `setToolTiming("stream" \| "completion")` | `"completion"`: runs once the reply is complete. `"stream"` runs as soon as the call is read (sounds, music). |
+| `setIsBlockingTool(bool)` | `true`: results, and the user's next turn, wait for it to settle. |
+| `setIsExternallyCompletedTool(bool)` | `false`: a blocking call still running after 60 seconds is timed out. `true` for calls a person settles (a dice roll). |
+| `setIsSilentSuccess(bool)` | `true`: a success sends the AI nothing. |
+| `setIsSilentError(bool)` | `false`: an error is sent to the AI. |
+| `setResultRetentionPolicy(string)` | `"keep"`. `"recent-responses:N"` strips the result from the history after N replies; `"outcome-only"` never sends the payload. |
+| `setResultReminderMethodName(name)` | None. Names a method whose non-empty answer rides back with a success as a reminder. |
+
+### 2. A call, from the reply to the result
+
+The model writes a call in its reply as a `<tool-call>` tag holding JSON:
+
+```
+<tool-call>
+{ "toolName": "rollRequest", "callId": "call_1", "parameters": { "notation": "1d20+5" } }
+</tool-call>
+```
+
+`SvAiParsedResponseMessage` finds the tag as the reply streams and hands it to the toolkit, which makes an `SvToolCall`. The call's JSON is repaired if it can be, then checked against the tool's schema: a call that leaves out a required parameter is refused, and so is one naming a parameter the tool does not declare, by name, with the declared ones listed (an optional one marked `?`). A refused call does not run. The method is called with the `SvToolCall`, and it settles the call with `setCallResult(json)` or `setCallError(error)`, now or later. A synchronous method runs inside its node's pool transaction when `SvTransactionContext.toolCallsUseTransactions()` is on, so a throw rolls back what it changed.
+
+When the reply is complete and no blocking call is still running, the results that are not silent go back to the AI together, as one invisible user message, `<tool-call-results>`, which asks for the next reply. Runtime event reports (errors with no call to own them, changes the user made) ride in the same message.
+
+Two guards stop loops. A result over the conversation's `maxToolResultChars()` (64,000 characters by default) fails its call and tells the AI to ask for less. A failure sent back three times in a row is sent with a note not to retry, and not sent a fourth time.
+
+### 3. What the toolkit asks of its conversation
+
+`SvToolKitConversationProtocol`, which `SvConversation` conforms to with defaults:
+
+- `shouldProcessToolCalls()`: false for a mirror of a conversation run elsewhere (a multiplayer guest), so its calls never run twice.
+- `onToolCallGateSettled(didSendMessage)`: the send gate finished a pass; the only signal that silent tool work is done.
+- `toolResultsNote()`: a note added to every results message, or null.
+- `maxToolResultChars()`: the result size limit above.
+
+## Object Messages
+
+The recommended way for the AI to act on the model. An object message is a method of a model object, sent by the AI to that object. Traditional tools still work, and suit what belongs to no object in the model.
+
+### Declaring a message
+
+A method becomes a message by including `"ai"` among the roles that may call it, and is described like a tool:
+
+```javascript
+initPrototype () {
+    const m = this.methodNamed("transfer");
+    m.setDescription("Moves this item into another container.");
+    m.addParameter("toContainerId", "string", "The destination's jsonId.");
+    m.setReturnTypes(["object"]);
+    m.setCallableBy(["ai"]);
+}
+
+transfer (args, toolCall) {
+    // ...check the destination, move the item...
+    return { moved: true };   // the result; or throw to refuse
+}
+```
+
+`callableBy` is also how a method is offered to other players in a multiplayer session (`"owner"`, `"anyClient"`, ...), so one declaration says who may send it. A message takes `(args, toolCall)` and answers its result; an answer of `undefined` is `null`. An override must be declared again to stay a message.
+
+### Sending one
+
+The AI sends messages through one tool, the object-message verb, declared on an assistant's root node with `setIsObjectMessageVerb(true)`. Its call is an ordinary tool call:
+
+```
+<tool-call>
+{ "toolName": "sendObjectMessage", "callId": "call_7",
+  "parameters": { "target": "bDdXuJzq62", "message": { "method": "transfer", "args": { "toContainerId": "x1" } } } }
+</tool-call>
+```
+
+The verb's method hands the call to `SvObjectMessageDispatcher`, which finds the target by its `jsonId` within the root (an assistant cannot address what is outside its own part of the model), checks the method is one of the target type's messages and that `args` fit its declared parameters, calls it, and settles the call with the answer. The root says which types it advertises (`setExposedClasses`); `protocolsPrompt()` renders their messages for the prompt, one line each.
+
+Each refusal settles the call with an error the AI can act on: no object with that `jsonId`; a method that is not one of the type's messages (listing the type's messages, with their args, and naming the type that has the method when it is another's); `args` that do not fit (with the method's parameter schema; every declared parameter is required unless declared with `addOptionalParameter`, or `"optional": true` in a raw dict, and the prompt marks an optional one with `?`; an argument the method does not declare is refused by name, with the declared ones listed; a parameter typed by a class must be an object, and its inside is the method's to check, since an argument describes an object by value); or the method's own refusal, prefixed with the object and the method.
+
+### Options
+
+The tool options (timing, blocking, silent success or error, externally completed) may be declared on a message method; its call then follows them. A message that declares none follows its verb. A message declared externally completed that answers nothing is left for a person to settle, like a tool waiting on a dice roll.
+
+### Messages or tools
+
+Prefer a message when the action is on a model object: a query the object computes (an armor class), an action whose rules it owns (opening a door it may refuse to open), an effect composed from its own state (its portrait). Use a tool for what belongs to no object in the model: the assistant's own controls (continue, present choices), the outside world (a web search), and bulk state (patches, reading the state).
 
 ---
 
@@ -12815,7 +13559,7 @@ This walkthrough builds a working contacts app from scratch to show how the piec
 
 ### Contact
 
-A single contact with four fields. Each slot is annotated for storage and editing:
+A single contact with four fields. Each slot is annotated for storage, editing, and display as a field:
 
 ```javascript
 (class Contact extends SvStorableNode {
@@ -12830,6 +13574,7 @@ A single contact with four fields. Each slot is annotated for storage and editin
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
             slot.setLabel("Name");
         }
         {
@@ -12837,6 +13582,7 @@ A single contact with four fields. Each slot is annotated for storage and editin
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
             slot.setLabel("Email");
         }
         {
@@ -12844,6 +13590,7 @@ A single contact with four fields. Each slot is annotated for storage and editin
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
             slot.setLabel("Phone");
         }
         {
@@ -12851,12 +13598,14 @@ A single contact with four fields. Each slot is annotated for storage and editin
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
             slot.setLabel("Notes");
         }
     }
 
     initPrototype () {
         this.setShouldStore(true);
+        this.setShouldStoreSubnodes(false);
         this.setNodeCanEditTitle(true);
         this.setTitle("New Contact");
         this.setNodeCanInspect(true);
@@ -12876,7 +13625,7 @@ A single contact with four fields. Each slot is annotated for storage and editin
 
 That's the entire Contact class. The framework reads the slot annotations and generates:
 - An editable tile in the contacts list (showing `title()` and `subtitle()`)
-- An inspector view with labeled fields for each slot when you select it
+- When you select it, a column of labeled, editable fields, one per slot marked `setIsSubnodeField(true)`. The fields are views of the slots, not stored children, which is why the class stores its slots and not its subnodes
 - Automatic persistence to IndexedDB whenever any field changes
 - Change notifications that keep the tile in sync with the field values
 
@@ -12908,30 +13657,33 @@ A collection that holds Contact items:
 The root model node. This is the top of the object hierarchy that becomes the navigation tree:
 
 ```javascript
-(class ContactsModel extends SvStorableNode {
+(class ContactsModel extends SvModel {
 
     initPrototypeSlots () {
         {
             const slot = this.newSlot("contacts", null);
             slot.setFinalInitProto(Contacts);
             slot.setIsSubnode(true);
+            slot.setShouldStoreSlot(true);
         }
     }
 
     initPrototype () {
         this.setShouldStore(true);
-        this.setShouldStoreSubnodes(true);
+        this.setShouldStoreSubnodes(false);
         this.setTitle("Contacts App");
     }
 
 }.initThisClass());
 ```
 
-`setFinalInitProto(Contacts)` tells the framework to create a `Contacts` instance during initialization — but only if one wasn't already loaded from storage. This is the key mechanism that makes the three-phase lifecycle work: on first run, the `Contacts` node is created fresh; on subsequent loads, it's restored from IndexedDB with all its data intact. `setIsSubnode(true)` places it in the navigation hierarchy.
+The root extends `SvModel`, which receives the app's lifecycle calls (going online or offline, suspending, terminating) and can reach the running app with `app()`.
+
+`setFinalInitProto(Contacts)` tells the framework to create a `Contacts` instance during initialization — but only if one wasn't already loaded from storage. This is the key mechanism that makes the three-phase lifecycle work: on first run, the `Contacts` node is created fresh; on subsequent loads, it's restored from IndexedDB with all its data intact. `setIsSubnode(true)` places it in the navigation hierarchy, and `setShouldStoreSlot(true)` stores the reference to it.
 
 ### ContactsApp
 
-The application class — just declares which model and UI to use:
+The application class declares which model to use:
 
 ```javascript
 (class ContactsApp extends SvApp {
@@ -12950,13 +13702,15 @@ The application class — just declares which model and UI to use:
 }.initThisClass());
 ```
 
-That's the entire app class. `overrideSlot("model")` tells the base `SvApp` to use `ContactsModel` as the root. The framework handles everything else: opening the store, creating or loading the model, setting up the UI, and wiring synchronization.
+That's the entire app class. `overrideSlot("model")` tells the base `SvApp` to use `ContactsModel` as the root. The framework handles everything else: starting the app once the page has loaded (the page's one `SvApp` subclass is run), opening the store, creating or loading the model, showing it in a column browser, and wiring synchronization.
+
+An app that wants a different presentation names its own user interface class in `initPrototype` with `setUserInterfaceClassName(...)`, usually a subclass of `SvWebUserInterface` that overrides `setupBrowser()`.
 
 ## Project Files
 
 ### _imports.json
 
-The import manifest tells the build system which files to include:
+The import manifest tells the build system which files to include, in load order (a class before anything that uses it at load time):
 
 ```json
 [
@@ -12978,7 +13732,7 @@ A root-level `_imports.json` would reference the framework and this app folder:
 
 ### app.html
 
-The HTML entry point loads the boot loader:
+The HTML entry point loads the boot files, sets up the platform, then runs the boot loader:
 
 ```html
 <!DOCTYPE html>
@@ -12989,6 +13743,12 @@ The HTML entry point loads the boot loader:
     <title>Contacts</title>
 </head>
 <body>
+    <script type="module" src="strvct/source/boot/SvGlobals.js"></script>
+    <script type="module" src="strvct/source/boot/SvPlatform.js"></script>
+    <script type="module">
+        await SvPlatform.asyncSetup();
+    </script>
+    <script type="module" src="strvct/source/boot/StrvctFile.js"></script>
     <script type="module" src="strvct/source/boot/SvBootLoader.js"></script>
     <script type="module">
         await SvBootLoader.asyncRun();
@@ -12999,13 +13759,13 @@ The HTML entry point loads the boot loader:
 
 ### Build
 
-Run the indexer to generate the content-addressable resource bundle:
+Run the indexer from the project root (the folder holding `app.html`, `strvct/` and `app/`) to generate the content-addressable resource bundle:
 
 ```bash
 node ./strvct/source/boot/index-builder/ImportsIndexer.js
 ```
 
-This produces `_index.json` (metadata) and `_cam.json.zip` (compressed bundle). Serve the directory with any static file server and open `app.html`.
+This produces `build/_index.json` (metadata) and `build/_cam.json.zip` (compressed bundle). Serve the project root with any static file server and open `app.html`.
 
 ## What You Get
 

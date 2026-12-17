@@ -436,7 +436,7 @@
      * @category UI
      */
     breadCrumbsDividerWidth () {
-        const declines = (node) => !!node && node.nodeWantsBreadCrumbsDivider && node.nodeWantsBreadCrumbsDivider() === false;
+        const declines = (node) => !!node && node.nodeWantsBreadCrumbsDivider() === false;
         const isDeclined = this.handlesGlobalNavRequests() && this.selectedNodePathArray().some(declines);
         return isDeclined ? "0px" : "1px";
     }
