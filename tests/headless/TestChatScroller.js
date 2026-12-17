@@ -534,6 +534,94 @@ function writesIn (fn) {
         check(layout.spacerHeight() === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "and the spacer is gone once the content fills the screen (no gap below the reply)");
     }
 
+    console.log("\na hidden list (Dean, dev, 2026-12-17)");
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const before = { top: layout.top, spacer: layout.spacerHeight() };
+        const shown = layout.tiles.slice();
+        layout.client = 0; // the pane is hidden: everything measures 0
+        layout.tiles = [];
+        layout.top = 0;
+        const w = writesIn(() => scroller.onLayoutChanged("resize"));
+        check(w.length === 0 && layout.spacerHeight() === before.spacer, "a hidden list is left alone: no write, the spacer unchanged (" + layout.spacerHeight() + ")");
+        layout.client = 800;
+        layout.tiles = shown;
+        layout.top = before.top;
+        scroller.onLayoutChanged("resize");
+        check(layout.top === before.top && layout.spacerHeight() === before.spacer, "shown again, it is where it was");
+    }
+
+    console.log("\nnarration off: the send snap survives layout (Dean, dev, 2026-12-17)");
+    const traceKinds = (fn) => {
+        const trace = SvGlobals.get("SvScrollTrace").shared();
+        const before = trace.events().length;
+        fn();
+        return trace.events().slice(before);
+    };
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        const mine = layout.addTile(80);
+        const placeholder = layout.addTile(300); // the GM's working line under your message
+        scroller.didSendOwnMessage(mine);
+        runFrames(16, 12); // mid-spring
+        const anchorTop = layout.tileTop(mine);
+        const ev = traceKinds(() => {
+            mine.isConnected = false; // a guest's local copy swapped for the host's saved one...
+            layout.tiles.splice(layout.tiles.indexOf(mine), 1, layout.newTile(80));
+            placeholder.h = 0; // ...as content below shrinks: layout clamps the view under the spring
+            const before = scroller.lastWritten();
+            const clampedTo = layout.element.scrollTop;
+            check(clampedTo < before, "(the clamp moved the view under the spring: " + Math.round(before) + " -> " + clampedTo + ")");
+            runFrames(16, 1); // the next frame sees the view where it did not leave it
+            scroller.onLayoutChanged("resize");
+            runFrames(16);
+        });
+        check(!ev.some(e => e.k === "spring" && e.why === "moved"), "the send's spring is not stopped by the move (it was: 'moved', and the message stopped short)");
+        check(layout.top === anchorTop, "your message still reaches the top (" + layout.top + " / " + anchorTop + ")");
+        const w = writesIn(() => {
+            const reply = layout.addTile(200);
+            scroller.onLayoutChanged("resize");
+            reply.h = 1400;
+            scroller.onLayoutChanged("resize");
+            runFrames(16);
+        });
+        check(w.length === 0 && layout.top === anchorTop && layout.spacerHeight() === 0, "then nothing moves as the reply arrives, and the spacer is gone once it fills the screen");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16, 4);
+        layout.top -= 40; // layout (not the user) moved the view mid-spring
+        runFrames(16);
+        check(layout.top === layout.tileTop(mine), "a layout move mid-spring: the send carries on to the top");
+        scroller.didSendOwnMessage(mine);
+        runFrames(16, 3);
+        scroller.onWheelEvent({ deltaY: -30 });
+        const w = writesIn(() => runFrames(16));
+        check(w.length === 0 && scroller.mode() === "reading", "the user's scroll still stops it at once");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16, 4);
+        layout.top -= 40;
+        const ev = traceKinds(() => {
+            runFrames(16, 1);
+            scroller.onLayoutChanged("resize");
+            runFrames(16);
+        });
+        check(ev.some(e => e.k === "spring" && e.phase === "stop" && e.why === "moved") && ev.some(e => e.k === "spring" && e.phase === "start" && e.why === "follow"),
+            "narration on is unchanged: the send's spring stops on the move and the follow spring takes the message to the top");
+        check(layout.top === layout.tileTop(mine), "(and it gets there)");
+    }
+
     console.log("\nthe user wins");
     {
         const { layout, scroller } = newChat(30, 100);

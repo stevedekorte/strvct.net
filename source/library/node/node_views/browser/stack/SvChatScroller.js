@@ -442,6 +442,9 @@
      */
     onLayoutChanged (reason) {
         const g = this.measure();
+        if (g.client === 0) {
+            return this; // hidden (another tab, a closed pane): nothing is shown, so nothing to keep in place
+        }
         const shift = this.holdShift(g);
         const clamp = this.clampUndone(g);
         const spacer = this.wantedSpacer(g);
@@ -617,7 +620,11 @@
         }
         const g = this.measure();
         if (this.lastWritten() !== null && Math.abs(g.top - this.lastWritten()) >= 1) {
-            return this.stopSpring("moved"); // something else moved the view: never fight it
+            if (!this.springSurvivesLayoutMove(spring)) {
+                return this.stopSpring("moved"); // something else moved the view: never fight it
+            }
+            this.trace().record("spring", { phase: "rebase", kind: spring.kind, from: Math.round(spring.position), to: Math.round(g.top) });
+            spring.position = g.top; // layout moved it (a clamp, a replaced tile): carry on from here
         }
         const target = this.springTarget(spring.kind, g);
         const arrived = target === null || this.stepSpring(spring, target, now);
@@ -628,6 +635,22 @@
             this.requestFrame();
         }
         return this.rememberHold(g).settle(g);
+    }
+
+    /**
+     * @description Whether a spring carries on when layout, not the user,
+     * moved the view under it (the user's input stops a spring in its own
+     * handler). A send's spring does when nothing else would finish the
+     * send: while following growth, the follow spring settle() starts takes
+     * over (the spacer makes the bottom your message's top); with narration
+     * off nothing does, and a guest's message swapped for the host's saved
+     * copy (content shrinks, the browser clamps) left it short of the top.
+     * @param {Object} spring
+     * @returns {Boolean}
+     * @category Spring
+     */
+    springSurvivesLayoutMove (spring) {
+        return spring.kind === "anchor" && !this.isFollowingGrowth() && !this.isUserScrolling();
     }
 
     /**
