@@ -401,9 +401,10 @@ function onlyClampUndos (writes) {
         check(w.length > 0 && w.every(x => /^compensate/.test(x.why)) && seen.getBoundingClientRect().top === before, "following: a tile above flashing in and out is compensated (0 px), never followed or snapped to (" + w.map(x => x.why).join(",") + ")");
     }
 
-    console.log("\nsending");
+    console.log("\nsending, narration off: your message is pinned to the top");
     {
         const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
         const mine = layout.addTile(80);
         scroller.didSendOwnMessage(mine);
         const anchorTop = layout.tileTop(mine);
@@ -418,14 +419,43 @@ function onlyClampUndos (writes) {
         reply.h = 1500;
         scroller.onLayoutChanged("resize");
         runFrames(16);
-        check(layout.spacerHeight() === 0 && layout.top === layout.bottom(), "past a screen, the spacer is 0 and the view follows the reply's bottom");
+        check(layout.spacerHeight() === 0 && layout.top === anchorTop, "past a screen, the spacer is 0 and nothing moves");
         scroller.didOpen();
         check(layout.spacerHeight() === 0, "leaving or reopening removes the spacer");
+    }
+
+    console.log("\nsending, narration on: no pin, the view follows to the bottom (a field report, 2026-12-18)");
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        check(scroller.anchorTop() === null && scroller.anchorElement() === null && layout.spacerHeight() === 0, "no anchor and no spacer");
+        check(layout.top === layout.bottom() && layout.top < layout.tileTop(mine), "the view ends at the bottom, your message just above it, not at the top (" + layout.top + ")");
+        const reply = layout.addTile(60);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        reply.h = 700;
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        check(layout.top === layout.bottom() && layout.spacerHeight() === 0, "the reply is followed as it grows, to its bottom");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onWheelEvent({ deltaY: -40 });
+        layout.top -= 600;
+        scroller.onScrollEvent();
+        check(scroller.mode() === "reading", "(reading, 600 px up)");
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        check(scroller.mode() === "following" && layout.top === layout.bottom(), "a send while reading follows again and glides to the bottom");
     }
 
     console.log("\nthe browser's clamp");
     {
         const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false; // the pin's spacer gives the room to undo it
         const mine = layout.addTile(80);
         scroller.didSendOwnMessage(mine);
         runFrames(16);
@@ -493,17 +523,23 @@ function onlyClampUndos (writes) {
     };
     {
         const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
         const { anchorTop, seen } = revealLongReply(layout, scroller, {});
         const filled = seen.findIndex(x => x.spacer === 0);
-        check(seen.slice(0, filled).every(x => x.top === anchorTop), "while the reply fills the screen, nothing moves: your message stays at the top");
+        check(seen.every(x => x.top === anchorTop), "narration off: while the reply fills the screen and passes it, nothing moves: your message stays at the top");
         check(filled > 0 && seen.slice(filled).every(x => x.spacer === 0), "the spacer reaches 0 once the content reaches the bottom, and stays 0");
-        check(layout.top > anchorTop + 500 && layout.top === layout.bottom(), "then Following moves past your message, to the bottom of the revealed content (" + layout.top + " > " + anchorTop + ")");
         check(layout.spacerHeight() === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "no gap: the bottom is the real end of the content");
     }
     {
         const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
         revealLongReply(layout, scroller, { swapAt: 3 });
-        check(layout.spacerHeight() === 0 && layout.top === layout.bottom(), "your message's tile replaced mid-reply (stand-in swapped for the saved copy): the spacer still drains to 0 and Following still reaches the bottom (spacer " + layout.spacerHeight() + ")");
+        check(layout.spacerHeight() === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "your message's tile replaced mid-reply (stand-in swapped for the saved copy): the spacer still drains to 0, no gap (spacer " + layout.spacerHeight() + ")");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const { seen } = revealLongReply(layout, scroller, {});
+        check(seen.every(x => x.spacer === 0) && layout.top === layout.bottom(), "narration on: no spacer at any point, and the reply is followed to its bottom");
     }
     {
         const { layout, scroller } = newChat(30, 100, 800);
@@ -632,8 +668,8 @@ function onlyClampUndos (writes) {
             runFrames(16);
         });
         check(ev.some(e => e.k === "spring" && e.phase === "stop" && e.why === "moved") && ev.some(e => e.k === "spring" && e.phase === "start" && e.why === "follow"),
-            "narration on is unchanged: the send's spring stops on the move and the follow spring takes the message to the top");
-        check(layout.top === layout.tileTop(mine), "(and it gets there)");
+            "narration on: a spring moved by layout stops, and the follow spring takes over");
+        check(layout.top === layout.bottom(), "(to the bottom: with narration on a send is not pinned)");
     }
 
     console.log("\na tap holds the view: request cards and choices never move it (review round 1)");
@@ -695,6 +731,7 @@ function onlyClampUndos (writes) {
     }
     {
         const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false; // the snap is narration off's
         const mine = layout.addTile(80);
         scroller.didSendOwnMessage(mine);
         runFrames(16, 3);
@@ -895,7 +932,8 @@ function onlyClampUndos (writes) {
             const mine = layout.addTile(80);
             scroller.expectOwnMessage(() => mine);
             runFrames(16);
-            check(layout.top === layout.tileTop(mine), label + ", shown when asked: your message goes to the top");
+            check(narrationOn ? (layout.top === layout.bottom() && scroller.anchorTop() === null && layout.spacerHeight() === 0) : layout.top === layout.tileTop(mine),
+                label + ", shown when asked: " + (narrationOn ? "no pin, no spacer, the view at the bottom" : "your message goes to the top"));
         }
         {
             const { layout, scroller } = newChat(30, 100, 800);
@@ -908,7 +946,8 @@ function onlyClampUndos (writes) {
             shown = copy;
             scroller.onLayoutChanged("resize"); // ...and its tile resizes the list
             runFrames(16);
-            check(before !== layout.top && layout.top === layout.tileTop(copy), label + ", shown later (a different tile): it still goes to the top (" + layout.top + " / " + layout.tileTop(copy) + ")");
+            check(narrationOn ? (layout.top === layout.bottom() && scroller.anchorTop() === null && layout.spacerHeight() === 0) : (before !== layout.top && layout.top === layout.tileTop(copy)),
+                label + ", shown later (a different tile): " + (narrationOn ? "no pin, no spacer, the view at the bottom" : "it still goes to the top (" + layout.top + " / " + layout.tileTop(copy) + ")"));
             const w = writesIn(() => {
                 const reply = layout.addTile(200);
                 scroller.onLayoutChanged("resize");
@@ -923,12 +962,46 @@ function onlyClampUndos (writes) {
     }
     {
         const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false; // only a pin waits for its message
         scroller.expectOwnMessage(() => null);
         scroller.setExpectedSend(Object.assign(scroller.expectedSend(), { until: performance.now() - 1 }));
         layout.addTile(50);
         scroller.onLayoutChanged("resize");
         check(scroller.expectedSend() === null && layout.top !== null, "a message that never shows is given up");
         runFrames(16); // (the follow it started finishes here, not in the next check)
+    }
+
+    console.log("\nnarration toggled mid-reply (a field report, 2026-12-18)");
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const reply = layout.addTile(120);
+        scroller.onLayoutChanged("resize");
+        const top = layout.top;
+        const spacerBefore = layout.spacerHeight();
+        layout.followsGrowth = true; // narration turned on, mid-reply
+        const w = writesIn(() => { scroller.onLayoutChanged("resize"); runFrames(16); });
+        check(w.length === 0 && layout.top === top && scroller.anchorTop() === null, "off -> on: the pin is let go, nothing jumps (0 writes)");
+        reply.h = 120 + spacerBefore + 400;
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        check(layout.spacerHeight() === 0 && layout.top === layout.bottom(), "the spacer drains as the reply grows (no leftover), then the reply is followed");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const reply = layout.addTile(120);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        layout.followsGrowth = false; // narration turned off, mid-reply
+        const top = layout.top;
+        const w = writesIn(() => { reply.h = 900; scroller.onLayoutChanged("resize"); runFrames(16); });
+        check(w.length === 0 && layout.top === top && layout.spacerHeight() === 0, "on -> off: no snap after the fact, no spacer; nothing moves");
     }
 
     console.log("\nthe user wins");

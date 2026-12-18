@@ -23,9 +23,11 @@
  * the view; otherwise it is the user's while their gesture is live, else the
  * browser's (a clamp, a focus), which changes nothing.
  *
- * A send puts the sent message at the top: a spacer after the list, sized
- * from layout on every resize, makes the room, and shrinks to 0 as the reply
- * fills the screen. Content that changes size above the first visible tile
+ * With narration off (the list does not follow growth), a send puts the
+ * sent message at the top: a spacer after the list, sized from layout on
+ * every resize, makes the room, and shrinks to 0 as the reply fills the
+ * screen. With narration on, a send is content like any other: the view
+ * follows to the bottom. Content that changes size above the first visible tile
  * is compensated in the same resize callback (before paint), so nothing seen
  * moves.
  *
@@ -412,12 +414,45 @@
         this.setLandingUntil(0);
         this.setExpectedSend(null);
         this.releaseTapHold("send");
+        this.changeMode("following", "send");
+        const pins = !this.host().followsGrowth();
+        this.trace().record("send", { pins: pins });
+        if (!pins) {
+            return this.sendWhileFollowingGrowth();
+        }
         this.setAnchorElement(tileElement);
         this.setAnchorTop(null);
-        this.changeMode("following", "send");
-        this.trace().record("send", {});
         const g = this.layoutPass("send"); // sizes the spacer first
         return g ? this.springTo("anchor", "send", g) : this;
+    }
+
+    /**
+     * @description A send while the list follows growth (narration on): no
+     * pin and no spacer; your message is content like any other, and the
+     * view follows to the bottom (from reading too: the send follows again).
+     * @returns {SvChatScroller}
+     * @category API
+     */
+    sendWhileFollowingGrowth () {
+        this.releaseAnchor("send");
+        const g = this.layoutPass("send");
+        return g ? this.springTo("bottom", "send", g) : this;
+    }
+
+    /**
+     * @description Lets go of your sent message's pin: the spacer it made
+     * then only shrinks, as content grows, so nothing jumps.
+     * @param {String} why
+     * @returns {SvChatScroller}
+     * @category API
+     */
+    releaseAnchor (why) {
+        if (this.anchorElement() || this.anchorTop() !== null) {
+            this.trace().record("anchor", { released: true, why: why });
+            this.setAnchorElement(null);
+            this.setAnchorTop(null);
+        }
+        return this;
     }
 
     /**
@@ -436,7 +471,7 @@
         }
         const element = find();
         this.trace().record("sendAsked", { shown: !!element });
-        if (element) {
+        if (element || this.host().followsGrowth()) { // following growth: nothing to wait for, no pin
             this.setExpectedSend(null);
             return this.didSendOwnMessage(element);
         }
@@ -462,6 +497,10 @@
     sendIfExpectedShown () {
         const expected = this.expectedSend();
         if (!expected) {
+            return false;
+        }
+        if (this.host().followsGrowth()) {
+            this.setExpectedSend(null); // narration came on: no pin to wait for
             return false;
         }
         const element = expected.find();
@@ -707,6 +746,9 @@
      * @category Layout
      */
     layoutPass (reason) {
+        if (this.host().followsGrowth()) {
+            this.releaseAnchor("following"); // narration on: nothing is pinned (a pin from before it came on is let go)
+        }
         const g = this.measure();
         if (g.client === 0) {
             return null;
