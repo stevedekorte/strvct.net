@@ -80,10 +80,7 @@
      * @category Lifecycle
      */
     prepareToRetire () {
-        if (this.chatScroller()) {
-            this.chatScroller().detach();
-            this.setChatScroller(null);
-        }
+        this.removeChatScrolling();
         super.prepareToRetire();
         return this;
     }
@@ -157,7 +154,28 @@
                 this.setCssProperty("scrollbar-width", null); // the scroller's stylesheet decides (SvNavView.syncScrollbarVisibility defers)
                 this.setCssProperty("scrollbar-color", null);
                 this.setChatScroller(SvChatScroller.clone().setHost(this).attach());
+            } else if (!aBool) {
+                this.removeChatScrolling();
             }
+        }
+        return this;
+    }
+
+    /**
+     * @description This view no longer scrolls a chat (a column reused for
+     * another node): the scroller detaches (its spacer, listeners and
+     * scrollbar rule go) and the continue link is removed.
+     * @returns {SvScrollView} The SvScrollView instance.
+     * @category Configuration
+     */
+    removeChatScrolling () {
+        if (this.chatScroller()) {
+            this.chatScroller().detach();
+            this.setChatScroller(null);
+        }
+        if (this.scrollToBottomButton()) {
+            this.scrollToBottomButton().element().remove();
+            this.setScrollToBottomButton(null);
         }
         return this;
     }
@@ -202,6 +220,18 @@
         const contentView = this.contentView();
         const node = contentView ? contentView.node() : null;
         return node ? node.subviewsScrollFollowsGrowth() : false;
+    }
+
+    /**
+     * @description Whether a reply is being revealed now (the node's hint;
+     * a conversation answers while a response is disclosed as it is spoken).
+     * @returns {Boolean}
+     * @category Chat Scrolling
+     */
+    isRevealing () {
+        const contentView = this.contentView();
+        const node = contentView ? contentView.node() : null;
+        return node ? node.subviewsScrollIsRevealing() : false;
     }
 
     /**

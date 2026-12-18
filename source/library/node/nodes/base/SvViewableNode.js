@@ -107,16 +107,6 @@
         }
 
         /**
-         * @member {boolean} nodeTilesStartAtBottom
-         * @category Layout
-         */
-        {
-            const slot = this.newSlot("nodeTilesStartAtBottom", false);
-            slot.setDuplicateOp("copyValue");
-            slot.setSlotType("Boolean");
-        }
-
-        /**
          * @member {boolean} nodeNavBorderHint
          * @category View
          */
@@ -405,6 +395,17 @@
      * @category Layout
      */
     subviewsScrollFollowsGrowth () {
+        return false;
+    }
+
+    /**
+     * @description Whether something in this node's subviews is being
+     * revealed right now (a chat's reply shown as it is spoken). A tap on
+     * content holds a following view until the next reveal starts.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    subviewsScrollIsRevealing () {
         return false;
     }
 

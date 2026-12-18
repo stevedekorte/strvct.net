@@ -69,9 +69,26 @@ async function boot () {
     t.flush(false);
     check(sent[2].skipped === 3 && sent[2].batch.map((e) => e.n).join() === "7,8,9", "events the ring buffer dropped before they went are counted, not resent");
     check(t.callerSummary() !== null, "while on, the caller is summarized");
-    t.setContextResolver((node) => node.sessionId);
-    t.noteLanding({ svType: () => "UoAiChat", sessionId: "f7ffavDpJ8c6FcDOa77uLA" });
+    t.setContextResolver((node) => node.contextKey);
+    t.noteLanding({ svType: () => "SvConversation", contextKey: "f7ffavDpJ8c6FcDOa77uLA" });
     check(t.currentContextId() === "f7ffavDpJ8c6FcDOa77uLA" && t.events().slice(-1)[0].context === "f7ffavDpJ8c6FcDOa77uLA", "the context follows what the view landed on, through the app's resolver");
+
+    const json = Trace.prototype.batchJson.call(t, [{ t: 1, k: "write" }], 0); // (an earlier check replaced t.batchJson)
+    check(json.contextId === t.currentContextId() && /^[a-z0-9]{1,8}$/.test(json.traceId) && !("sessionId" in json), "a batch carries the generic contextId and this page's traceId (" + json.traceId + ")");
+    const leaving = Trace.clone(); // the singleton: restore its real limits
+    leaving.maxEvents = () => 4000;
+    leaving.maxBatchEvents = () => 400;
+    for (let i = 0; i < 300; i++) {
+        leaving.record("write", { pad: "x".repeat(300), n: i });
+    }
+    const bodies = [];
+    leaving.batchJson = function (batch, skipped) {
+        const b = { contextId: null, traceId: "t", seq: 1, events: batch, skipped };
+        bodies.push(JSON.stringify(b).length);
+        return b;
+    };
+    leaving.flush(true);
+    check(bodies[bodies.length - 1] <= leaving.maxKeepaliveBytes() && leaving.unsentEvents().length > 0, "a keepalive batch (the page leaving) stays under 64 KB (" + bodies[bodies.length - 1] + " bytes); the rest stays unsent");
 
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail === 0 ? 0 : 1);

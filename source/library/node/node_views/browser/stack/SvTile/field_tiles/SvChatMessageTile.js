@@ -671,7 +671,7 @@
     scrollView () {
         let view = this.tilesView();
         while (view) {
-            if (view.chatScroller) {
+            if (view instanceof SvScrollView) {
                 return view;
             }
             view = view.parentView();

@@ -30,7 +30,7 @@
  * moves.
  *
  * The host (SvScrollView) supplies element(), tileElements(),
- * followsGrowth() and setContinueLinkShown(aBool).
+ * followsGrowth(), isRevealing() and setContinueLinkShown(aBool).
  *
  * Outside a real browser (a headless table host runs this code in Node) it
  * is a strict no-op: attach() does nothing and every entry point returns at
@@ -44,17 +44,13 @@
     }
 
     /**
-     * @description Whether this is a real browser: not Node, and a document
-     * and window exist. A headless host has neither (or only shims).
+     * @description Whether the scroller runs here: in a real browser window
+     * (SvPlatform.hasBrowserWindow), or in a test that allows it.
      * @returns {Boolean}
      * @category Environment
      */
-    static isInRealBrowser () {
-        return SvPlatform.isBrowserPlatform() && typeof document !== "undefined" && typeof globalThis.innerWidth === "number";
-    }
-
     static canRunHere () {
-        return this.allowsHeadless() || this.isInRealBrowser();
+        return this.allowsHeadless() || SvPlatform.hasBrowserWindow();
     }
 
     initPrototypeSlots () {
@@ -91,7 +87,7 @@
             slot.setAllowsNullValue(true);
         }
         {
-            const slot = this.newSlot("spring", null); // { kind: "anchor"|"bottom", why, position, velocity, time }
+            const slot = this.newSlot("spring", null); // SvChatScroller.newSpring(): kind, why, position, velocity, remainder, shown
             slot.setSlotType("Object");
             slot.setAllowsNullValue(true);
         }
@@ -112,6 +108,18 @@
         {
             const slot = this.newSlot("userScrollUntil", 0); // the user's gesture (and the scrolls it set off) is live until then
             slot.setSlotType("Number");
+        }
+        {
+            const slot = this.newSlot("isHeldByTap", false); // a tap on content (a button, a choice) holds the view until the next reveal
+            slot.setSlotType("Boolean");
+        }
+        {
+            const slot = this.newSlot("pointerWasInside", false); // the last pointer press was in this list: unfocused keys scroll it
+            slot.setSlotType("Boolean");
+        }
+        {
+            const slot = this.newSlot("isPointerDownInList", false); // a press in the list not yet released: its scrolls are the user's
+            slot.setSlotType("Boolean");
         }
         {
             const slot = this.newSlot("touchY", null);
@@ -136,32 +144,67 @@
 
     // --- thresholds ---
 
+    /**
+     * @description How close to the bottom counts as at the bottom.
+     * @returns {Number} px
+     * @category Thresholds
+     */
     atBottomPx () {
         return 4;
     }
 
+    /**
+     * @description How far a spring may go, in screens, before it is a snap instead.
+     * @returns {Number}
+     * @category Thresholds
+     */
     snapScreens () {
         return 2; // a spring farther than this many screens snaps instead
     }
 
+    /**
+     * @description How long the scrollbar stays after the last user input.
+     * @returns {Number} ms
+     * @category Thresholds
+     */
     scrollbarLingerMs () {
         return 800;
     }
 
+    /**
+     * @description How long after a user input (or a user scroll) scroll events are the user's.
+     * @returns {Number} ms
+     * @category Thresholds
+     */
     gestureLiveMs () {
         return 300; // scroll events this long after a user input (or a user scroll) are the user's
     }
 
+    /**
+     * @description The spring's constants, per 60 Hz step (use-stick-to-bottom's).
+     * @returns {Object} { damping, stiffness, mass }
+     * @category Thresholds
+     */
     springConstants () {
         return { damping: 0.7, stiffness: 0.05, mass: 1.25 }; // use-stick-to-bottom's
     }
 
     // --- attaching ---
 
+    /**
+     * @description The scrolling element (the host's).
+     * @returns {Element}
+     * @category Lifecycle
+     */
     element () {
         return this.host().element();
     }
 
+    /**
+     * @description The field recorder.
+     * @returns {SvScrollTrace}
+     * @category Lifecycle
+     */
     trace () {
         return SvScrollTrace.shared();
     }
@@ -181,13 +224,20 @@
         e.classList.add("SvChatScroll");
         this.setSpacerElement(this.newSpacer());
         this.setListeners([]);
-        ["scroll", "wheel", "touchstart", "touchmove", "keydown", "pointerdown"].forEach(name => this.listen(e, name));
-        this.listen(e.ownerDocument, "selectionchange");
+        ["scroll", "wheel", "touchstart", "touchmove"].forEach(name => this.listen(e, name));
+        ["keydown", "pointerdown", "pointerup", "pointercancel", "selectionchange"].forEach(name => this.listen(e.ownerDocument, name)); // keys scroll the list without focus in it
         this.startObservers();
         SvChatScroller.addStyleSheetOnce();
         return this;
     }
 
+    /**
+     * @description Adds a passive listener, remembered for detach().
+     * @param {EventTarget} target
+     * @param {String} name
+     * @returns {SvChatScroller}
+     * @category Lifecycle
+     */
     listen (target, name) {
         const fn = (event) => this[this.handlerNames()[name]](event);
         target.addEventListener(name, fn, { passive: true });
@@ -195,11 +245,22 @@
         return this;
     }
 
+    /**
+     * @description The method that handles each event.
+     * @returns {Object} event name -> method name
+     * @category Lifecycle
+     */
     handlerNames () {
         return { scroll: "onScrollEvent", wheel: "onWheelEvent", touchstart: "onTouchStartEvent", touchmove: "onTouchMoveEvent",
-            keydown: "onKeyDownEvent", pointerdown: "onPointerDownEvent", selectionchange: "onSelectionChangeEvent" };
+            keydown: "onKeyDownEvent", pointerdown: "onPointerDownEvent", pointerup: "onPointerUpEvent", pointercancel: "onPointerUpEvent",
+            selectionchange: "onSelectionChangeEvent" };
     }
 
+    /**
+     * @description Makes the spacer: after the list, before the continue link.
+     * @returns {Element}
+     * @category Spacer
+     */
     newSpacer () {
         const spacer = this.element().ownerDocument.createElement("div");
         spacer.className = "SvChatScrollSpacer";
@@ -208,13 +269,21 @@
         return spacer;
     }
 
+    /**
+     * @description Observes the list, its tiles and the viewport for size changes, and the list for tiles coming and going.
+     * @returns {SvChatScroller}
+     * @category Lifecycle
+     */
     startObservers () {
         if (typeof ResizeObserver === "undefined") {
             return this;
         }
-        const resize = new ResizeObserver(() => this.onLayoutChanged("resize"));
         const content = this.element().firstElementChild;
-        const mutation = new MutationObserver(() => this.observeTiles());
+        if (!content) {
+            return this; // no list yet: nothing to observe
+        }
+        const resize = new ResizeObserver(() => this.onLayoutChanged("resize"));
+        const mutation = new MutationObserver((records) => this.onTilesChanged(records));
         resize.observe(this.element());
         resize.observe(content);
         mutation.observe(content, { childList: true });
@@ -222,25 +291,71 @@
         return this.observeTiles();
     }
 
+    /**
+     * @description Observes every tile now in the list (observing one again is a no-op).
+     * @returns {SvChatScroller}
+     * @category Lifecycle
+     */
     observeTiles () {
         const resize = this.observers()[0];
         this.host().tileElements().forEach(tile => resize.observe(tile)); // re-observing is a no-op
         return this;
     }
 
+    /**
+     * @description Tiles came or went: a removed tile is unobserved, new ones observed.
+     * @param {Array<MutationRecord>} records
+     * @returns {SvChatScroller}
+     * @category Lifecycle
+     */
+    onTilesChanged (records) {
+        const resize = this.observers()[0];
+        records.forEach(r => r.removedNodes.forEach(node => {
+            if (node.nodeType === 1 && !node.isConnected) {
+                resize.unobserve(node); // a retired tile is not kept alive by the observer
+            }
+        }));
+        return this.observeTiles();
+    }
+
+    /**
+     * @description Whether attach() ran here (it does nothing outside a real browser) and detach() has not.
+     * @returns {Boolean}
+     * @category Lifecycle
+     */
     isAttached () {
         return this.listeners() !== null;
     }
 
+    /**
+     * @description Stops everything attach() started and takes away what it added: listeners, observers, the spring, the scrollbar timer and class, the spacer.
+     * @returns {SvChatScroller}
+     * @category Lifecycle
+     */
     detach () {
+        if (!this.isAttached()) {
+            return this;
+        }
         (this.observers() || []).forEach(o => o.disconnect());
-        (this.listeners() || []).forEach(([target, name, fn]) => target.removeEventListener(name, fn, { passive: true }));
+        this.listeners().forEach(([target, name, fn]) => target.removeEventListener(name, fn, { passive: true }));
         this.stopSpring("detach");
+        this.clearTimeoutNamed("scrollbarLinger");
+        this.element().classList.remove("SvChatScroll", "sv-user-scrolling");
+        if (this.spacerElement()) {
+            this.spacerElement().remove();
+            this.setSpacerElement(null);
+        }
+        this.setSpacerHeight(0);
         this.setObservers(null);
         this.setListeners(null);
         return this;
     }
 
+    /**
+     * @description The list's rules: no browser anchoring, no smooth scrolling, the scrollbar shown only while the user scrolls.
+     * @returns {undefined}
+     * @category Lifecycle
+     */
     static addStyleSheetOnce () {
         if (this.hasAddedStyleSheet() || typeof SvWebDocument === "undefined") {
             return;
@@ -266,6 +381,7 @@
             return this;
         }
         this.stopSpring("open");
+        this.releaseTapHold("open");
         this.setAnchorElement(null);
         this.setAnchorTop(null);
         this.setSpacerTo(0);
@@ -288,12 +404,13 @@
             return this;
         }
         this.setLandingUntil(0);
+        this.releaseTapHold("send");
         this.setAnchorElement(tileElement);
         this.setAnchorTop(null);
         this.changeMode("following", "send");
         this.trace().record("send", {});
-        this.onLayoutChanged("send"); // sizes the spacer first
-        return this.springTo("anchor", "send");
+        const g = this.layoutPass("send"); // sizes the spacer first
+        return g ? this.springTo("anchor", "send", g) : this;
     }
 
     /**
@@ -305,6 +422,7 @@
         if (!this.isAttached()) {
             return this;
         }
+        this.releaseTapHold("continue");
         this.changeMode("following", "continue");
         return this.springTo("bottom", "continue");
     }
@@ -317,6 +435,13 @@
      * @category API
      */
     willInsertAbove (fn) {
+        const hold = this.hold();
+        if (this.isAttached() && (!hold || !hold.element.isConnected)) {
+            const g = this.measure();
+            if (g.client > 0) {
+                this.rememberHold(g); // what is at the top before the change, so it can stay there
+            }
+        }
         const result = fn();
         if (this.isAttached()) {
             this.onLayoutChanged("insertAbove");
@@ -333,10 +458,60 @@
         return performance.now() <= this.userScrollUntil();
     }
 
+    /**
+     * @description Whether growth moves the view now: following, the host says it follows growth, and no tap holds it.
+     * @returns {Boolean}
+     * @category Modes
+     */
     isFollowingGrowth () {
-        return this.mode() === "following" && this.host().followsGrowth();
+        return this.mode() === "following" && this.host().followsGrowth() && !this.isHeldByTap();
     }
 
+    // --- the tap hold ---
+
+    /**
+     * @description A tap on content (a button, a choice, a link) while
+     * nothing is being revealed holds the view where it is: what changes
+     * below the thing you tapped (its result, what it shows meanwhile, the
+     * next reply's first placeholder) is not followed. The next reveal releases it, as do a send, "Continue
+     * to the latest" and a scroll back to the bottom. A reply being revealed
+     * is never interrupted: a tap then holds nothing.
+     * @param {String} why
+     * @returns {SvChatScroller}
+     * @category Tap Hold
+     */
+    holdForTap (why) {
+        if (!this.isHeldByTap() && !this.host().isRevealing()) {
+            this.setIsHeldByTap(true);
+            if (this.spring() && this.spring().kind === "bottom") {
+                this.stopSpring("tap"); // a follow; your own send's snap still finishes
+            }
+            this.trace().record("hold", { on: true, why: why });
+        }
+        return this;
+    }
+
+    /**
+     * @description Ends a tap hold (see holdForTap).
+     * @param {String} why
+     * @returns {SvChatScroller}
+     * @category Tap Hold
+     */
+    releaseTapHold (why) {
+        if (this.isHeldByTap()) {
+            this.setIsHeldByTap(false);
+            this.trace().record("hold", { on: false, why: why });
+        }
+        return this;
+    }
+
+    /**
+     * @description Sets the mode, tracing the change and its cause.
+     * @param {String} mode - "following" or "reading"
+     * @param {String} cause
+     * @returns {SvChatScroller}
+     * @category Modes
+     */
     changeMode (mode, cause) {
         if (this.mode() !== mode) {
             this.trace().record("mode", { from: this.mode(), to: mode, cause: cause });
@@ -365,8 +540,8 @@
 
     /**
      * @description Your sent message's top in the content. Remembered, so a
-     * tile that is replaced (a guest's local copy of the message, swapped for
-     * the host's saved one) or hidden does not lose it: the spacer must keep
+     * tile that is replaced (a local copy of the message, swapped for the
+     * saved one) or hidden does not lose it: the spacer must keep
      * draining, or the room it made stays as a gap at the bottom.
      * @param {Object} g - measure()'s first numbers
      * @returns {Number|null}
@@ -398,10 +573,22 @@
         return r.height > 0 ? r.top - g.viewTop + g.top : null;
     }
 
+    /**
+     * @description The scrollTop at the bottom.
+     * @param {Object} g - measure()
+     * @returns {Number}
+     * @category Measuring
+     */
     bottomOf (g) {
         return Math.max(0, g.height - g.client);
     }
 
+    /**
+     * @description Whether the view is at the bottom (within atBottomPx).
+     * @param {Object} g - measure()
+     * @returns {Boolean}
+     * @category Measuring
+     */
     isAtBottom (g) {
         return this.bottomOf(g) - g.top <= this.atBottomPx();
     }
@@ -441,12 +628,27 @@
      * @category Layout
      */
     onLayoutChanged (reason) {
+        this.layoutPass(reason);
+        return this;
+    }
+
+    /**
+     * @description The pass itself, in one read phase then one write phase
+     * (no read after a write): returns the geometry as the pass left it, so
+     * a caller can go on without measuring again, or null when the list is
+     * hidden (another tab, a closed pane: nothing shown, nothing to keep).
+     * @param {String} reason
+     * @returns {Object|null}
+     * @category Layout
+     */
+    layoutPass (reason) {
         const g = this.measure();
         if (g.client === 0) {
-            return this; // hidden (another tab, a closed pane): nothing is shown, so nothing to keep in place
+            return null;
         }
         const shift = this.holdShift(g);
         const clamp = this.clampUndone(g);
+        this.shiftLostAnchor(g, shift); // before the spacer is sized from it
         const spacer = this.wantedSpacer(g);
         const height = g.height + spacer - this.spacerHeight();
         this.trace().record("layout", { why: reason, h: g.height, c: g.client, top: Math.round(g.top), shift: shift || undefined, clamp: clamp || undefined });
@@ -455,15 +657,30 @@
         const hold = this.tileAt(g, top); // the last read: writes follow
         this.setSpacerTo(spacer);
         if (this.spring()) {
-            this.spring().position += shift + clamp;
+            this.spring().shiftBy(shift); // content moved under it; a clamp did not move where it was going
         }
-        if (shift && !this.anchorElement() && this.anchorTop() !== null) {
-            this.setAnchorTop(this.anchorTop() + shift); // content changed above: no live tile measures it now
-        }
-        const applied = Math.abs(top - g.top) >= 1 ? this.write(top, this.isLanding() ? "land" : "compensate:" + (clamp ? "clamp" : reason)) : g.top;
+        const after = Object.assign(g, { height: height });
+        const applied = Math.abs(top - g.top) >= 1 ? this.write(top, this.isLanding() ? "land" : "compensate:" + (clamp ? "clamp" : reason), after) : g.top;
         this.setHold(hold);
-        this.setRest({ top: applied, height: height });
-        return this.settle(Object.assign(g, { top: applied, height: height }));
+        this.settle(Object.assign(after, { top: applied }));
+        return after;
+    }
+
+    /**
+     * @description Content above the view changed size while your message's
+     * tile is gone (replaced): its remembered top moves with it, before the
+     * spacer is sized from that top.
+     * @param {Object} g - measure()
+     * @param {Number} shift
+     * @returns {SvChatScroller}
+     * @category Layout
+     */
+    shiftLostAnchor (g, shift) {
+        if (shift && !this.anchorElement() && this.anchorTop() !== null) {
+            this.setAnchorTop(this.anchorTop() + shift);
+            g.anchorTop = this.anchorTop();
+        }
+        return this;
     }
 
     /**
@@ -484,10 +701,21 @@
         return rest.top - g.top;
     }
 
+    /**
+     * @description Whether the chat was just opened and is still landing at the bottom.
+     * @returns {Boolean}
+     * @category Layout
+     */
     isLanding () {
         return performance.now() < this.landingUntil();
     }
 
+    /**
+     * @description How far content above the view moved the tile at its top since the last pass.
+     * @param {Object} g - measure()
+     * @returns {Number} px
+     * @category Layout
+     */
     holdShift (g) {
         const hold = this.hold();
         if (g.holdTop === null || !hold) {
@@ -505,14 +733,24 @@
      * @category Layout
      */
     settle (g) {
+        if (this.isHeldByTap() && this.host().isRevealing()) {
+            this.releaseTapHold("reveal");
+        }
         if (this.isFollowingGrowth() && !this.spring() && this.bottomOf(g) - g.top >= 2) { // not a sub-pixel rounding of the anchor
             this.springTo("bottom", "follow", g);
         }
         return this.updateContinueLink(g);
     }
 
+    /**
+     * @description Remembers the tile at the viewport top (from a measure
+     * taken before any write in this pass) for the next compensation.
+     * @param {Object} g - measure(), at the current scroll position
+     * @returns {SvChatScroller}
+     * @category Layout
+     */
     rememberHold (g) {
-        this.setHold(this.tileAt(g, g.top)); // g.top: the scroll position now (a write's read-back left layout clean)
+        this.setHold(this.tileAt(g, g.top));
         return this;
     }
 
@@ -522,17 +760,39 @@
      * @description The spacer is exactly the room your sent message needs to
      * sit at the top: the viewport height less everything from the message
      * to the end of the content. Measured each pass, so it cannot drift.
+     * With no message it only shrinks, to what the view's position needs;
+     * while a tap holds the view it also keeps that room, so what shrinks
+     * below the thing you tapped (a choice collapsing to its answer) cannot
+     * pull the view.
      * @param {Object} g - measure()
      * @returns {Number} its height
      * @category Spacer
      */
     wantedSpacer (g) {
-        if (g.anchorTop === null) {
-            return this.spacerHeight();
-        }
-        return Math.max(0, Math.ceil(g.client - (g.height - this.spacerHeight() - g.anchorTop)));
+        const keep = this.spacerToKeepPlace(g);
+        const base = g.anchorTop === null ? Math.min(this.spacerHeight(), keep)
+            : Math.max(0, Math.ceil(g.client - (g.height - this.spacerHeight() - g.anchorTop)));
+        return this.isHeldByTap() ? Math.max(base, keep) : base;
     }
 
+    /**
+     * @description The spacer that keeps the view where it was left (before
+     * any clamp): the end of the view less the content without the spacer.
+     * @param {Object} g - measure()
+     * @returns {Number}
+     * @category Spacer
+     */
+    spacerToKeepPlace (g) {
+        const top = this.rest() ? this.rest().top : g.top;
+        return Math.max(0, Math.ceil(top + g.client - (g.height - this.spacerHeight())));
+    }
+
+    /**
+     * @description Writes the spacer's height (tracked, never measured back).
+     * @param {Number} px
+     * @returns {SvChatScroller}
+     * @category Spacer
+     */
     setSpacerTo (px) {
         if (px !== this.spacerHeight()) {
             this.trace().record("spacer", { from: this.spacerHeight(), to: px });
@@ -545,21 +805,23 @@
     // --- writing ---
 
     /**
-     * @description THE write: sets scrollTop and reads back what the browser
-     * applied, so the scroll event it causes is recognised as ours.
+     * @description THE write: sets scrollTop to the target clamped as the
+     * browser will clamp it (from the geometry in hand: reading it back after
+     * the write would force a layout), and remembers it, so the scroll event
+     * it causes is recognised as ours (within a pixel of rounding).
      * @param {Number} top
      * @param {String} reason
+     * @param {Object} g - the geometry as it is now (its height and client)
      * @returns {Number} the applied scrollTop
      * @category Writing
      */
-    write (top, reason) {
-        const e = this.element();
+    write (top, reason, g) {
+        const applied = Math.max(0, Math.min(top, this.bottomOf(g))); // the browser's own clamp, computed: reading it back would force layout
         const from = this.lastScrollTop();
-        e.scrollTop = top;
-        const applied = e.scrollTop;
+        this.element().scrollTop = applied;
         this.setLastWritten(applied);
         this.setLastScrollTop(applied);
-        this.setRest({ top: applied, height: e.scrollHeight });
+        this.setRest({ top: applied, height: g.height });
         this.trace().record("write", { from: Math.round(from), to: Math.round(applied), target: Math.round(top), why: reason, caller: this.trace().callerSummary(1) });
         return applied;
     }
@@ -584,15 +846,25 @@
         }
         if (Math.abs(target - g.top) > g.client * this.snapScreens()) {
             this.stopSpring("snap");
-            return this.rememberHold(Object.assign(g, { top: this.write(target, reason + ":snap") }));
+            const hold = this.tileAt(g, target); // read before the write
+            this.write(target, reason + ":snap", g);
+            this.setHold(hold);
+            return this;
         }
         const old = this.spring();
         this.setLastWritten(old ? this.lastWritten() : g.top); // the spring's baseline: a frame that finds the view elsewhere stops
-        this.setSpring({ kind: kind, why: reason, position: g.top, velocity: old ? old.velocity : 0, time: performance.now() });
+        this.setSpring(SvChatScroller.newSpring(kind, reason, g.top, old ? old.velocity : 0));
         this.trace().record("spring", { phase: "start", kind: kind, why: reason, from: Math.round(g.top), target: Math.round(target) });
         return old ? this : this.requestFrame();
     }
 
+    /**
+     * @description Where a spring of this kind is going now: your message's top, or the bottom.
+     * @param {String} kind
+     * @param {Object} g - measure()
+     * @returns {Number|null}
+     * @category Spring
+     */
     springTarget (kind, g) {
         if (kind === "anchor") {
             return g.anchorTop === null ? null : Math.min(g.anchorTop, this.bottomOf(g));
@@ -600,6 +872,11 @@
         return this.bottomOf(g);
     }
 
+    /**
+     * @description Asks for the next spring frame.
+     * @returns {SvChatScroller}
+     * @category Spring
+     */
     requestFrame () {
         requestAnimationFrame((now) => this.onFrame(now));
         return this;
@@ -619,22 +896,28 @@
             return this;
         }
         const g = this.measure();
+        if (g.client === 0) {
+            return this.stopSpring("hidden"); // the pane was hidden mid-spring: nothing is shown to move
+        }
         if (this.lastWritten() !== null && Math.abs(g.top - this.lastWritten()) >= 1) {
             if (!this.springSurvivesLayoutMove(spring)) {
                 return this.stopSpring("moved"); // something else moved the view: never fight it
             }
-            this.trace().record("spring", { phase: "rebase", kind: spring.kind, from: Math.round(spring.position), to: Math.round(g.top) });
-            spring.position = g.top; // layout moved it (a clamp, a replaced tile): carry on from here
+            this.trace().record("spring", { phase: "rebase", kind: spring.kind, from: Math.round(spring.shown), to: Math.round(g.top) });
+            spring.rebase(g.top); // layout moved it (a clamp, a replaced tile): carry on from here
         }
         const target = this.springTarget(spring.kind, g);
         const arrived = target === null || this.stepSpring(spring, target, now);
-        g.top = this.write(arrived ? (target === null ? g.top : target) : spring.position, (arrived ? "arrive:" : "spring:") + spring.why);
+        const top = arrived ? (target === null ? g.top : target) : spring.shown;
+        const hold = this.tileAt(g, top); // read before the write
+        g.top = this.write(top, (arrived ? "arrive:" : "spring:") + spring.why, g);
+        this.setHold(hold);
         if (arrived) {
             this.stopSpring("arrived");
         } else {
             this.requestFrame();
         }
-        return this.rememberHold(g).settle(g);
+        return this.settle(g);
     }
 
     /**
@@ -643,7 +926,7 @@
      * handler). A send's spring does when nothing else would finish the
      * send: while following growth, the follow spring settle() starts takes
      * over (the spacer makes the bottom your message's top); with narration
-     * off nothing does, and a guest's message swapped for the host's saved
+     * off nothing does, and a message swapped for its saved
      * copy (content shrinks, the browser clamps) left it short of the top.
      * @param {Object} spring
      * @returns {Boolean}
@@ -660,17 +943,63 @@
      */
     stepSpring (spring, target, now) {
         const k = this.springConstants();
-        let ticks = Math.min(6, Math.max(0, (now - spring.time) / (1000 / 60)));
+        const step = this.springStepMs();
+        spring.remainder += Math.min(100, Math.max(0, now - spring.time)); // a stalled frame catches up at most 100 ms
         spring.time = now;
-        while (ticks > 0) {
-            const dt = Math.min(1, ticks);
+        while (spring.remainder >= step) {
+            spring.previous = spring.position;
             spring.velocity = (k.damping * spring.velocity + k.stiffness * (target - spring.position)) / k.mass;
-            spring.position += spring.velocity * dt;
-            ticks -= dt;
+            spring.position += spring.velocity;
+            spring.remainder -= step;
         }
+        spring.shown = spring.previous + (spring.position - spring.previous) * (spring.remainder / step);
         return Math.abs(target - spring.position) < 0.5 && Math.abs(spring.velocity) < 0.5;
     }
 
+    /**
+     * @description The spring's fixed step: its constants are per 60 Hz
+     * step, whatever the display's rate.
+     * @returns {Number} ms
+     * @category Spring
+     */
+    springStepMs () {
+        return 1000 / 60;
+    }
+
+    /**
+     * @description A spring's state: whole fixed steps (position, velocity)
+     * plus the time not yet stepped (remainder); what is shown is
+     * interpolated between the last two steps, so any frame rate draws the
+     * same curve at the same moments.
+     * @param {String} kind - "anchor" or "bottom"
+     * @param {String} why
+     * @param {Number} top - where it starts
+     * @param {Number} velocity
+     * @returns {Object}
+     * @category Spring
+     */
+    static newSpring (kind, why, top, velocity) {
+        return {
+            kind: kind, why: why, position: top, previous: top, shown: top, velocity: velocity, remainder: 0, time: performance.now(),
+            shiftBy (px) {
+                this.position += px;
+                this.previous += px;
+                this.shown += px;
+            },
+            rebase (top) {
+                this.position = top;
+                this.previous = top;
+                this.shown = top;
+            }
+        };
+    }
+
+    /**
+     * @description Stops the spring, tracing why.
+     * @param {String} why
+     * @returns {SvChatScroller}
+     * @category Spring
+     */
     stopSpring (why) {
         if (this.spring()) {
             this.trace().record("spring", { phase: "stop", kind: this.spring().kind, why: why });
@@ -681,15 +1010,36 @@
 
     // --- input: the user's intent ---
 
+    /**
+     * @description A wheel: up is reading at once; down keeps the mode (a scroll to the bottom re-engages following).
+     * @param {WheelEvent} event
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     onWheelEvent (event) {
+        if (!event.deltaY) {
+            return this; // a sideways swipe, a pinch: not a vertical scroll
+        }
         return this.userInput("wheel", event.deltaY < 0 ? "up" : "down");
     }
 
+    /**
+     * @description A finger down: where it is, so its moves have a direction.
+     * @param {TouchEvent} event
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     onTouchStartEvent (event) {
         this.setTouchY(event.touches[0] ? event.touches[0].clientY : null);
         return this;
     }
 
+    /**
+     * @description A finger moving: down scrolls up (reading).
+     * @param {TouchEvent} event
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     onTouchMoveEvent (event) {
         const y = event.touches[0] ? event.touches[0].clientY : null;
         const last = this.touchY();
@@ -700,16 +1050,114 @@
         return this.userInput("touch", y > last ? "up" : "down"); // a finger moving down scrolls up
     }
 
+    /**
+     * @description A key, heard at the document: a navigation key scrolls
+     * this list when it is the key's scroll target (focus in the list, or
+     * on the page after a press in the list); Enter on something in the
+     * list activates it (a tap). Keys typed into an editable field count
+     * for neither.
+     * @param {KeyboardEvent} event
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     onKeyDownEvent (event) {
-        const dir = { PageUp: "up", ArrowUp: "up", Home: "up", PageDown: "down", ArrowDown: "down", End: "down", " ": "down" }[event.key];
+        if (event.defaultPrevented || this.isEditableTarget(event.target) || !this.isKeyTarget(event.target)) {
+            return this; // handled already (a list's own keyboard navigation), or typed into a field
+        }
+        const isControl = this.isControlTarget(event.target);
+        if ((event.key === "Enter" || (isControl && event.key === " ")) && event.target && this.element().contains(event.target)) {
+            return this.holdForTap("key"); // activating something in the list (a button, a choice) is a tap
+        }
+        if (isControl) {
+            return this; // arrows on a focused control move within it, not the list
+        }
+        const dir = this.keyDirections()[event.key === " " && event.shiftKey ? "ShiftSpace" : event.key];
         return dir ? this.userInput("key", dir) : this;
     }
 
-    onPointerDownEvent (event) {
-        const onScrollbar = event.target === this.element() && event.offsetX >= this.element().clientWidth;
-        return onScrollbar ? this.userInput("scrollbar", "up") : this;
+    /**
+     * @description Which way each navigation key scrolls.
+     * @returns {Object} key -> "up" or "down"
+     * @category Input
+     */
+    keyDirections () {
+        return { PageUp: "up", ArrowUp: "up", Home: "up", ShiftSpace: "up", PageDown: "down", ArrowDown: "down", End: "down", " ": "down" };
     }
 
+    /**
+     * @description Whether keys typed here belong to a field, not the page.
+     * @param {Element} target
+     * @returns {Boolean}
+     * @category Input
+     */
+    isEditableTarget (target) {
+        return !!(target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || "")));
+    }
+
+    /**
+     * @description Whether the focused element is a control: a button, a
+     * link, or something with an interactive role. Space activates it and
+     * arrows move within it.
+     * @param {Element} target
+     * @returns {Boolean}
+     * @category Input
+     */
+    isControlTarget (target) {
+        if (!target || !target.tagName) {
+            return false;
+        }
+        const role = target.getAttribute ? target.getAttribute("role") : null;
+        return /^(BUTTON|A|SUMMARY)$/.test(target.tagName) || /^(button|link|checkbox|radio|option|menuitem|switch|tab|slider)$/.test(role || "");
+    }
+
+    /**
+     * @description Whether a key pressed with this focus scrolls this list:
+     * focus inside it, or on the page itself after the last press was in it.
+     * @param {Element} target
+     * @returns {Boolean}
+     * @category Input
+     */
+    isKeyTarget (target) {
+        const doc = this.element().ownerDocument;
+        if (target && this.element().contains(target)) {
+            return true;
+        }
+        return (!target || target === doc.body || target === doc.documentElement) && this.pointerWasInside();
+    }
+
+    /**
+     * @description A press, heard at the document: on this list's scrollbar
+     * it is reading; on its content, a tap (holds the view); anywhere,
+     * it says where unfocused keys will scroll.
+     * @param {PointerEvent} event
+     * @returns {SvChatScroller}
+     * @category Input
+     */
+    onPointerDownEvent (event) {
+        const e = this.element();
+        this.setPointerWasInside(e.contains(event.target));
+        this.setIsPointerDownInList(this.pointerWasInside());
+        if (event.target === e && event.offsetX >= e.clientWidth) {
+            return this.userInput("scrollbar", "up");
+        }
+        return this.pointerWasInside() ? this.holdForTap("pointer") : this;
+    }
+
+    /**
+     * @description The press ended (or was cancelled).
+     * @returns {SvChatScroller}
+     * @category Input
+     */
+    onPointerUpEvent () {
+        this.setIsPointerDownInList(false);
+        return this;
+    }
+
+    /**
+     * @description Selecting text in the list is reading: nothing moves under the selection.
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     onSelectionChangeEvent () {
         const s = this.element().ownerDocument.getSelection();
         if (s && !s.isCollapsed && this.element().contains(s.anchorNode)) {
@@ -738,6 +1186,11 @@
         return this;
     }
 
+    /**
+     * @description The user is scrolling: their gesture is live, and the scrollbar shows until scrollbarLingerMs() after the last input.
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     markUserScrolling () {
         this.setUserScrollUntil(performance.now() + this.gestureLiveMs());
         if (!this.element().classList.contains("sv-user-scrolling")) {
@@ -748,7 +1201,15 @@
         return this;
     }
 
+    /**
+     * @description The scrollbar hides again (a no-op once detached).
+     * @returns {SvChatScroller}
+     * @category Input
+     */
     hideScrollbar () {
+        if (!this.isAttached()) {
+            return this; // detached (the view retired) before the linger ran out
+        }
         this.element().classList.remove("sv-user-scrolling");
         this.trace().record("scrollbar", { on: false });
         return this;
@@ -770,19 +1231,27 @@
         if (this.lastWritten() !== null && Math.abs(g.top - this.lastWritten()) < 1) {
             return this;
         }
-        const isUser = this.isUserScrolling();
+        const isUser = this.isUserScrolling() || this.isPointerDownInList(); // the pointer down: a scrollbar drag (an overlay bar has no width to hit-test), a selection
         this.trace().record("scroll", { cls: isUser ? "user" : "browser", from: Math.round(from), to: Math.round(g.top), mode: this.mode() });
+        this.rememberHold(g); // the last read: writes (the scrollbar's class) follow
         if (isUser) {
             this.markUserScrolling();
             this.modeFromUserScroll(g, from);
             this.setRest({ top: g.top, height: g.height });
         }
-        this.rememberHold(g);
         return this.updateContinueLink(g);
     }
 
+    /**
+     * @description A user scroll down to the bottom follows again; one up is reading.
+     * @param {Object} g - measure()
+     * @param {Number} from
+     * @returns {SvChatScroller}
+     * @category Modes
+     */
     modeFromUserScroll (g, from) {
         if (g.top > from && this.isAtBottom(g)) {
+            this.releaseTapHold("scrolledToBottom");
             this.changeMode("following", "scrolledToBottom");
         } else if (g.top < from) {
             this.changeMode("reading", "scrolledUp");

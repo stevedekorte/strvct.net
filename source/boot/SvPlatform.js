@@ -66,6 +66,18 @@ class SvPlatform extends Object {
 
     /**
    * @static
+   * @description Whether there is a real browser window to measure and
+   * scroll: not Node (whose shims give a document object but no window
+   * size, as on a headless host).
+   * @returns {boolean}
+   * @category Environment Detection
+   */
+    static hasBrowserWindow () {
+        return this.isBrowserPlatform() && typeof document !== "undefined" && typeof globalThis.innerWidth === "number";
+    }
+
+    /**
+   * @static
    * @private
    * @type {boolean}
    * @description Flag to track if environment has been set up

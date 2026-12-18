@@ -80,6 +80,18 @@
     }
 
     /**
+     * @description A view-side hint: a response is being disclosed now, and
+     * has shown something (a response starts disclosing when it is created,
+     * empty, while the reply has not arrived yet).
+     * @returns {Boolean}
+     * @category Disclosure
+     */
+    subviewsScrollIsRevealing () {
+        const disclosing = this.disclosingMessage();
+        return disclosing !== null && disclosing.disclosedThrough() >= 0;
+    }
+
+    /**
      * @description Whether a message waits for a response before it that is
      * still being disclosed.
      * @param {SvConversationMessage} message

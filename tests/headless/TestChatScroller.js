@@ -72,13 +72,17 @@ class FakeLayout {
         this.spacer = null;
         this.linkShown = false;
         this.followsGrowth = true;
+        this.revealing = false; // a reply being revealed (the host's isRevealing)
         this.element = this.newScrollElement();
     }
 
     newScrollElement () {
         const layout = this;
         const doc = {
-            createElement: () => ({ className: "", style: { height: "0px" } }),
+            createElement: () => ({ className: "", style: { height: "0px" }, remove () {
+                layout.spacer = null;
+            } }),
+            body: { tagName: "BODY" },
             getSelection: () => layout.selection,
             addEventListener () {},
             removeEventListener () {}
@@ -87,13 +91,13 @@ class FakeLayout {
             ownerDocument: doc,
             children: [{}],
             firstElementChild: {},
-            classList: { add: c => layout.classes.add(c), remove: c => layout.classes.delete(c), contains: c => layout.classes.has(c) },
+            classList: { add: c => layout.classes.add(c), remove: (...cs) => cs.forEach(c => layout.classes.delete(c)), contains: c => layout.classes.has(c) },
             addEventListener () {},
             removeEventListener () {},
             insertBefore (el) {
                 layout.spacer = el;
             },
-            contains: (node) => node === "inside",
+            contains: (node) => node === "inside" || layout.tiles.includes(node) || node === layout.element,
             getBoundingClientRect: () => ({ top: 0 }),
             get clientHeight () {
                 return layout.client;
@@ -173,6 +177,7 @@ class FakeLayout {
             element: () => layout.element,
             tileElements: () => layout.tiles.slice(),
             followsGrowth: () => layout.followsGrowth,
+            isRevealing: () => layout.revealing,
             setContinueLinkShown (b) {
                 const changed = layout.linkShown !== b;
                 layout.linkShown = b;
@@ -195,11 +200,25 @@ function newChat (n, h, client) {
     return { layout, scroller };
 }
 
-function writesIn (fn) {
+/** The trace events recorded while fn ran (counted, not sliced by index: the ring buffer drops its oldest when full). */
+function eventsIn (fn) {
     const trace = SvGlobals.get("SvScrollTrace").shared();
-    const before = trace.events().length;
+    const before = trace.recordedCount();
     fn();
-    return trace.events().slice(before).filter(e => e.k === "write");
+    const n = trace.recordedCount() - before;
+    if (n > trace.maxEvents()) {
+        throw new Error("more events than the ring buffer keeps: " + n);
+    }
+    return n === 0 ? [] : trace.events().slice(-n);
+}
+
+function writesIn (fn) {
+    return eventsIn(fn).filter(e => e.k === "write");
+}
+
+/** Writes that only undo the browser's clamp in the same pass (the view goes back where it was: nothing painted moves). */
+function onlyClampUndos (writes) {
+    return writes.every(w => w.why === "compensate:clamp");
 }
 
 (async () => {
@@ -210,7 +229,7 @@ function writesIn (fn) {
     {
         const Scroller = SvGlobals.get("SvChatScroller");
         const Trace = SvGlobals.get("SvScrollTrace");
-        check(!Scroller.isInRealBrowser(), "Node with strvct's shims (a document object, no window size) is not a real browser");
+        check(!SvGlobals.get("SvPlatform").hasBrowserWindow(), "Node with strvct's shims (a document object, no window size) is not a real browser");
         Trace.shared().enable();
         Trace.shared().record("write", { from: 0, to: 1 });
         check(!Trace.shared().isEnabled() && Trace.shared().events().length === 0 && Trace.shared().viewportSize() === null, "the recorder will not turn on, records nothing, reads no window");
@@ -237,7 +256,7 @@ function writesIn (fn) {
     console.log("\ntelling scrolls apart");
     {
         const { layout, scroller } = newChat(30, 100);
-        scroller.write(1000, "test");
+        scroller.write(1000, "test", { height: layout.scrollHeight(), client: layout.client });
         scroller.onScrollEvent();
         check(scroller.mode() === "following", "a scroll event where our write left the view is ours: nothing changes");
         layout.top = 900; // a clamp, a focus: no input came first
@@ -256,7 +275,7 @@ function writesIn (fn) {
     console.log("\nmodes");
     {
         const { layout, scroller } = newChat(30, 100);
-        scroller.onKeyDownEvent({ key: "PageUp" });
+        scroller.onKeyDownEvent({ key: "PageUp", target: layout.tiles[0] });
         check(scroller.mode() === "reading", "PageUp: reading");
         scroller.onWheelEvent({ deltaY: 40 });
         layout.top = layout.bottom() - 200;
@@ -281,7 +300,7 @@ function writesIn (fn) {
             scroller.onPointerDownEvent({ target: {}, offsetX: 10 }); // a roll button, a choice
             scroller.onLayoutChanged("resize");
         });
-        check(scroller.mode() === "following" && tap.length === 0, "a tap on content (Roll, a choice) changes nothing and writes nothing");
+        check(scroller.mode() === "following" && tap.length === 0, "a tap on content (a request card, a choice) changes nothing and writes nothing");
         scroller.onPointerDownEvent({ target: layout.element, offsetX: 405 });
         check(scroller.mode() === "reading", "a press on the scrollbar: reading");
     }
@@ -307,7 +326,7 @@ function writesIn (fn) {
         const slowFrames = runFrames(33);
         check(Math.abs(fastFrames * 16 - slowFrames * 33) < 120, "frame-rate independent: about the same time at 60 and 30 fps (" + fastFrames * 16 + " ms, " + slowFrames * 33 + " ms)");
         const far = newChat(30, 100);
-        far.scroller.onKeyDownEvent({ key: "Home" });
+        far.scroller.onKeyDownEvent({ key: "Home", target: far.layout.tiles[0] });
         far.layout.top = 0;
         far.scroller.onScrollEvent();
         far.scroller.continueToLatest();
@@ -410,7 +429,7 @@ function writesIn (fn) {
         const mine = layout.addTile(80);
         scroller.didSendOwnMessage(mine);
         runFrames(16);
-        const card = layout.addTile(200); // a roll card in the reply
+        const card = layout.addTile(200); // a request card in the reply
         scroller.onLayoutChanged("resize");
         const anchorTop = layout.tileTop(mine);
         card.h = 132; // it shrinks: layout clamps scrollTop before the pass can regrow the spacer
@@ -451,7 +470,7 @@ function writesIn (fn) {
         check(layout.top === layout.bottom() && !layout.linkShown, "continue to the latest: at the bottom, the link hides");
     }
 
-    console.log("\na reply longer than the screen (Dean, dev, 2026-12-11)");
+    console.log("\na reply longer than the screen (a field report, 2026-12-11)");
     /** A send, then a reply revealed sentence by sentence; `swapAt` replaces your message's tile mid-reply. */
     const revealLongReply = (layout, scroller, opts) => {
         const mine = layout.addTile(80);
@@ -461,7 +480,7 @@ function writesIn (fn) {
         const reply = layout.addTile(30);
         const seen = [];
         for (let i = 1; i <= 50; i++) {
-            if (i === opts.swapAt) { // a guest's local copy swapped for the host's saved one: a new tile, same place
+            if (i === opts.swapAt) { // a local copy of the message replaced by the saved one: a new tile, same place
                 mine.isConnected = false;
                 layout.tiles.splice(layout.tiles.indexOf(mine), 1, layout.newTile(80));
             }
@@ -534,7 +553,7 @@ function writesIn (fn) {
         check(layout.spacerHeight() === 0 && layout.bottom() === layout.contentHeight() + 104 - 800, "and the spacer is gone once the content fills the screen (no gap below the reply)");
     }
 
-    console.log("\na hidden list (Dean, dev, 2026-12-17)");
+    console.log("\na hidden list (a field report, 2026-12-17)");
     {
         const { layout, scroller } = newChat(30, 100, 800);
         const mine = layout.addTile(80);
@@ -554,23 +573,18 @@ function writesIn (fn) {
         check(layout.top === before.top && layout.spacerHeight() === before.spacer, "shown again, it is where it was");
     }
 
-    console.log("\nnarration off: the send snap survives layout (Dean, dev, 2026-12-17)");
-    const traceKinds = (fn) => {
-        const trace = SvGlobals.get("SvScrollTrace").shared();
-        const before = trace.events().length;
-        fn();
-        return trace.events().slice(before);
-    };
+    console.log("\nnarration off: the send snap survives layout (a field report, 2026-12-17)");
+    const traceKinds = eventsIn;
     {
         const { layout, scroller } = newChat(30, 100, 800);
         layout.followsGrowth = false;
         const mine = layout.addTile(80);
-        const placeholder = layout.addTile(300); // the GM's working line under your message
+        const placeholder = layout.addTile(300); // the reply's working line under your message
         scroller.didSendOwnMessage(mine);
         runFrames(16, 12); // mid-spring
         const anchorTop = layout.tileTop(mine);
         const ev = traceKinds(() => {
-            mine.isConnected = false; // a guest's local copy swapped for the host's saved one...
+            mine.isConnected = false; // a local copy of the message replaced by the saved one...
             layout.tiles.splice(layout.tiles.indexOf(mine), 1, layout.newTile(80));
             placeholder.h = 0; // ...as content below shrinks: layout clamps the view under the spring
             const before = scroller.lastWritten();
@@ -620,6 +634,256 @@ function writesIn (fn) {
         check(ev.some(e => e.k === "spring" && e.phase === "stop" && e.why === "moved") && ev.some(e => e.k === "spring" && e.phase === "start" && e.why === "follow"),
             "narration on is unchanged: the send's spring stops on the move and the follow spring takes the message to the top");
         check(layout.top === layout.tileTop(mine), "(and it gets there)");
+    }
+
+    console.log("\na tap holds the view: request cards and choices never move it (review round 1)");
+    /** A chat whose last reply filled the screen (spacer used up), or did not (spacer room left), then a request card tapped. */
+    const tapCase = (roomLeft) => {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const reply = layout.addTile(roomLeft ? 120 : 1500);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        const card = layout.addTile(90); // the roll request, shown when the reveal ended
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        return { layout, scroller, reply, card };
+    };
+    for (const roomLeft of [false, true]) {
+        const { layout, scroller, card } = tapCase(roomLeft);
+        const label = roomLeft ? "spacer room left (" + layout.spacerHeight() + " px)" : "spacer used up";
+        const top = layout.top;
+        const w = writesIn(() => {
+            scroller.onPointerDownEvent({ target: card, offsetX: 10 }); // tap the card
+            card.h += 63; scroller.onLayoutChanged("resize"); runFrames(16); // its result and what comes with it: what grew at 390 px in a field report
+            card.h -= 57; scroller.onLayoutChanged("resize"); runFrames(16);
+            layout.addTile(104); scroller.onLayoutChanged("resize"); runFrames(16); // the next reply's working line
+        });
+        check(onlyClampUndos(w) && layout.top === top, "a card tapped, to its result, " + label + ": 0 px; no write but a clamp undone in the same pass (" + (layout.top - top) + " px, " + w.length + " undo)");
+        layout.revealing = true; // the next reply starts being revealed
+        const reply2 = layout.addTile(60);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        reply2.h = 900;
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        check(!scroller.isHeldByTap() && layout.top === layout.bottom(), "then the reply's reveal releases the hold and is followed, " + label);
+    }
+    {
+        const { layout, scroller } = tapCase(false);
+        const choice = layout.addTile(160);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        const top = layout.top;
+        const w = writesIn(() => {
+            scroller.onKeyDownEvent({ key: "Enter", target: choice }); // a choice answered from the keyboard
+            choice.h = 60; scroller.onLayoutChanged("resize"); runFrames(16); // it collapses to the answer
+            layout.addTile(140); scroller.onLayoutChanged("resize"); runFrames(16);
+        });
+        check(onlyClampUndos(w) && layout.top === top, "a choice answered (Enter on it): 0 px; no write but a clamp undone in the same pass (" + w.length + " undo)");
+    }
+    {
+        const { layout, scroller, reply } = tapCase(false);
+        layout.revealing = true;
+        scroller.onPointerDownEvent({ target: reply, offsetX: 10 }); // a tap on the text while it is being revealed
+        reply.h += 300;
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        check(!scroller.isHeldByTap() && layout.top === layout.bottom(), "a tap while a reply is being revealed holds nothing: the reveal is still followed");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16, 3);
+        scroller.onPointerDownEvent({ target: mine, offsetX: 10 });
+        runFrames(16);
+        check(layout.top === layout.tileTop(mine), "a tap during your send's snap does not stop the snap");
+        const tapped = layout.addTile(50);
+        scroller.onLayoutChanged("resize");
+        scroller.continueToLatest();
+        check(!scroller.isHeldByTap(), "a send, Continue to the latest, or a scroll back to the bottom releases the hold");
+        layout.tiles.splice(layout.tiles.indexOf(tapped), 1);
+    }
+
+    console.log("\nkeys from anywhere on the page (review round 1)");
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const doc = layout.element.ownerDocument;
+        scroller.onPointerDownEvent({ target: layout.tiles[3], offsetX: 10 }); // a click on chat text: focus stays on the page
+        scroller.onKeyDownEvent({ key: "PageUp", target: doc.body, shiftKey: false });
+        check(scroller.mode() === "reading", "PageUp with focus on the page, after a click in the list: reading");
+        scroller.continueToLatest();
+        runFrames(16);
+        scroller.onKeyDownEvent({ key: "ArrowUp", target: { tagName: "DIV", isContentEditable: true } });
+        scroller.onKeyDownEvent({ key: " ", target: { tagName: "TEXTAREA" }, shiftKey: true });
+        check(scroller.mode() === "following", "ArrowUp or Shift+Space typed in an editable field counts for nothing");
+        scroller.onPointerDownEvent({ target: { tagName: "BUTTON" }, offsetX: 10 }); // a press somewhere else on the page
+        scroller.onKeyDownEvent({ key: "PageUp", target: doc.body, shiftKey: false });
+        check(scroller.mode() === "following", "a page key after a press outside the list is not this list's");
+        scroller.onKeyDownEvent({ key: " ", target: layout.tiles[2], shiftKey: true });
+        check(scroller.mode() === "reading", "Shift+Space with focus in the list: reading");
+    }
+
+    console.log("\ndetaching, hidden mid-spring, retired tiles (review round 1)");
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onWheelEvent({ deltaY: -10 }); // the scrollbar shows, its linger timer runs
+        scroller.detach();
+        check(!scroller.isAttached() && layout.spacer === null && !layout.classes.has("SvChatScroll") && !layout.classes.has("sv-user-scrolling") && !scroller.hasTimeoutNamed("scrollbarLinger"),
+            "detach removes the spacer, the class and the scrollbar rule, and cancels the linger timer");
+        scroller.didSendOwnMessage(layout.tiles[0]);
+        check(layout.top === layout.top && scroller.spring() === null, "and a detached scroller does nothing");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16, 3);
+        layout.client = 0;
+        const w = writesIn(() => runFrames(16, 1));
+        check(w.length === 0 && scroller.spring() === null, "hidden mid-spring: the spring stops, nothing is written");
+    }
+    {
+        const { layout, scroller } = newChat(5, 100, 800);
+        const seen = { observed: [], unobserved: [] };
+        scroller.setObservers([{ observe: (el) => seen.observed.push(el), unobserve: (el) => seen.unobserved.push(el) }, {}]);
+        const gone = layout.tiles.pop();
+        gone.isConnected = false;
+        scroller.onTilesChanged([{ removedNodes: [Object.assign(gone, { nodeType: 1 })] }]);
+        check(seen.unobserved.length === 1 && seen.unobserved[0] === gone, "a tile that leaves the list is unobserved (not kept alive)");
+    }
+
+    console.log("\nsecond review (G5-G9, G2)");
+    {
+        // G5a: your message's tile is gone and content above shifts in the same pass
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        layout.addTile(100);
+        scroller.onLayoutChanged("resize");
+        const replacement = layout.newTile(80);
+        mine.isConnected = false;
+        layout.tiles.splice(layout.tiles.indexOf(mine), 1, replacement);
+        scroller.onLayoutChanged("resize"); // the anchor is lost: its last top stands in
+        const before = layout.top;
+        layout.addTile(60, 0); // and content above grows in the same pass as a further change
+        const w = writesIn(() => scroller.onLayoutChanged("resize"));
+        const expectedSpacer = 800 - (layout.contentHeight() + 104 - layout.tileTop(replacement));
+        check(layout.top === before + 60 && layout.top === layout.tileTop(replacement) && layout.spacerHeight() === expectedSpacer && w.length === 1,
+            "a lost anchor shifted in the same pass: the spacer is sized from the shifted top (" + layout.spacerHeight() + " / " + expectedSpacer + "), the message stays at the top");
+    }
+    {
+        // G5b: a clamp undone mid-spring does not jump the spring by the clamp
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.addTile(600);
+        scroller.onLayoutChanged("resize");
+        runFrames(16, 5);
+        const shownBefore = scroller.spring().shown;
+        const tail = layout.addTile(0);
+        layout.top = Math.round(shownBefore) - 30; // the browser clamped 30 px under the spring...
+        layout.element.scrollTop; // (as layout does)
+        scroller.setRest({ top: Math.round(shownBefore), height: layout.scrollHeight() + 30 });
+        scroller.onLayoutChanged("resize"); // ...and the pass undoes it
+        check(Math.abs(scroller.spring().shown - shownBefore) < 1, "a clamp undone mid-spring leaves the spring where it was (" + Math.round(scroller.spring().shown) + " / " + Math.round(shownBefore) + "), not " + "a clamp further");
+        layout.tiles.splice(layout.tiles.indexOf(tail), 1);
+    }
+    {
+        // G7: an overlay scrollbar's thumb has no width to hit-test; the drag is the pointer down on the list
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onPointerDownEvent({ target: layout.element, offsetX: 200 }); // not past clientWidth
+        layout.top -= 200;
+        scroller.onScrollEvent();
+        const last = SvGlobals.get("SvScrollTrace").shared().events().filter(e => e.k === "scroll").slice(-1)[0];
+        check(last.cls === "user" && scroller.mode() === "reading", "a scroll with the pointer down on the list (an overlay scrollbar drag) is the user's: reading");
+        scroller.onPointerUpEvent();
+        scroller.setUserScrollUntil(0); // past the gesture's own window
+        scroller.continueToLatest();
+        runFrames(16);
+        layout.top -= 50;
+        scroller.onScrollEvent();
+        check(scroller.mode() === "following", "after the pointer is up, a scroll with no input is the browser's again");
+    }
+    {
+        // G8: the same curve at 30, 60, 120 and 144 Hz
+        const curve = (ms) => {
+            const { layout, scroller } = newChat(30, 100, 800);
+            layout.addTile(700);
+            scroller.onLayoutChanged("resize");
+            clock = scroller.spring().time; // a frame's timestamp shares performance.now()'s timebase
+            const start = clock;
+            const points = [];
+            let n = 0;
+            while (frames.length && n++ < 400) {
+                const due = frames;
+                frames = [];
+                clock += ms;
+                due.forEach(fn => fn(clock));
+                points.push([clock - start, layout.top]);
+            }
+            return points;
+        };
+        const at = (points, t) => {
+            const i = points.findIndex(p => p[0] >= t);
+            if (i <= 0) {
+                return i === 0 ? points[0][1] : points[points.length - 1][1];
+            }
+            const [t0, y0] = points[i - 1], [t1, y1] = points[i];
+            return y0 + (y1 - y0) * (t - t0) / (t1 - t0);
+        };
+        const rates = { 30: 1000 / 30, 60: 1000 / 60, 120: 1000 / 120, 144: 1000 / 144 };
+        const curves = Object.fromEntries(Object.entries(rates).map(([hz, ms]) => [hz, curve(ms)]));
+        const worst = (hz) => Math.max(...[100, 200, 300, 400, 600, 800].map(t => Math.abs(at(curves[hz], t) - at(curves[60], t))));
+        check(worst(120) <= 1 && worst(144) <= 1, "120 Hz and 144 Hz draw the 60 Hz curve within a pixel (" + worst(120).toFixed(2) + ", " + worst(144).toFixed(2) + " px)");
+        check(worst(30) <= 2, "and 30 fps within its frame's rounding (" + worst(30).toFixed(2) + " px)");
+    }
+    {
+        // G9: input that is not a vertical scroll
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onWheelEvent({ deltaY: 0, deltaX: 40 });
+        check(scroller.mode() === "following" && !layout.classes.has("sv-user-scrolling"), "a sideways swipe or a pinch (deltaY 0) is not a scroll");
+        const button = { tagName: "BUTTON", getAttribute: () => null };
+        layout.tiles[5].button = button;
+        const inList = layout.element.contains;
+        layout.element.contains = (node) => node === button || inList(node);
+        scroller.onKeyDownEvent({ key: "ArrowUp", target: button });
+        check(scroller.mode() === "following", "an arrow on a focused button in the list moves within it, not the list");
+        scroller.onKeyDownEvent({ key: " ", target: button });
+        check(scroller.mode() === "following" && scroller.isHeldByTap(), "Space on a focused button activates it: a tap (held), not a scroll");
+        scroller.continueToLatest();
+        scroller.onKeyDownEvent({ key: "PageUp", target: layout.tiles[3], defaultPrevented: true });
+        check(scroller.mode() === "following", "a key the page already handled (defaultPrevented) counts for nothing");
+    }
+    {
+        // G2: the view retires within the scrollbar's linger
+        const host = { el: null };
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onWheelEvent({ deltaY: -20 });
+        scroller.detach();
+        let threw = null;
+        try {
+            scroller.host().element = () => host.el; // retired: no element any more
+            scroller.hideScrollbar();
+        } catch (e) {
+            threw = e;
+        }
+        check(threw === null && !scroller.hasTimeoutNamed("scrollbarLinger"), "retired within the scrollbar's 800 ms: no timer left, and hiding it is a no-op");
+        check(layout.classes.size === 0, "(its classes were removed at detach)");
+    }
+    {
+        // willInsertAbove with no remembered tile: it measures first
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onWheelEvent({ deltaY: -40 });
+        layout.top = 1500;
+        scroller.setHold(null);
+        const seen = layout.tiles[15];
+        const before = seen.getBoundingClientRect().top;
+        scroller.willInsertAbove(() => layout.addTile(120, 0));
+        check(seen.getBoundingClientRect().top === before, "willInsertAbove with no tile remembered: it finds one first, and nothing seen moves");
     }
 
     console.log("\nthe user wins");

@@ -69,6 +69,8 @@
         if (didChange) {
             if (aNode && this.isChatNode(aNode)) {
                 this.didOpenChat(aNode);
+            } else {
+                this.setJustifyContent(null); // a column reused for a non-chat node: its tiles start at the top again
             }
         }
         return this;

@@ -7,22 +7,21 @@
 /**
  * @class SvScrollTrace
  * @extends ProtoClass
- * @classdesc A field recorder for the chat scroll: what moved the view, and
- * why, on a real player's device. Off unless enabled — by the app (a
+ * @classdesc A field recorder for a chat's scroll: what moved the view, and
+ * why, on a real device. Off unless enabled — by the app (say, for a
  * development build) or by `scrolltrace=1` anywhere in the page URL.
  *
  * While on, the chat scroller (SvChatScroller) records into a ring buffer:
  * every scrollTop write (from, to, target, reason, caller), every input and
  * the mode it caused, every scroll event classified (ours / user / browser),
  * layout passes (sizes, compensation), the spacer, mode changes, the spring
- * and the scrollbar; the app adds its own events (a roll, the dice, the
- * Theatre).
+ * and the scrollbar; the app may add its own events.
  *
  * Every few seconds (and when the page is hidden) the new events are posted
  * in a batch to the page's own origin at endpointPath() (default
- * /log_scroll_trace), with the trace's context id (the app sets it: a
- * session id) so the server's log line can be found by it. Nothing in a
- * batch names the player.
+ * /log_scroll_trace), with the trace's context id (whatever the app says
+ * the content belongs to) and this page's trace id, so a server's log lines
+ * can be found and kept apart by them. Nothing in a batch names the user.
  *
  * Recording is cheap when off: record() returns at once. Outside a real
  * browser (a headless table host runs this code in Node) it never turns on:
@@ -60,7 +59,7 @@
             slot.setSlotType("Number");
         }
         {
-            const slot = this.newSlot("contextId", null); // set by the app: whose trace this is (a session id)
+            const slot = this.newSlot("contextId", null); // set by the app: what this trace belongs to
             slot.setSlotType("String");
             slot.setAllowsNullValue(true);
         }
@@ -70,8 +69,13 @@
             slot.setAllowsNullValue(true);
         }
         {
-            const slot = this.newSlot("contextResolver", null); // set by the app: landed node -> its context id (a session id)
+            const slot = this.newSlot("contextResolver", null); // set by the app: landed node -> its context id
             slot.setSlotType("Function");
+            slot.setAllowsNullValue(true);
+        }
+        {
+            const slot = this.newSlot("traceId", null); // this page's: keeps two pages (a reload, two devices) apart in one context
+            slot.setSlotType("String");
             slot.setAllowsNullValue(true);
         }
         {
@@ -89,6 +93,7 @@
     init () {
         super.init();
         this.setEvents([]);
+        this.setTraceId(Math.random().toString(36).slice(2, 8));
         return this;
     }
 
@@ -111,7 +116,7 @@
      * @category Configuration
      */
     enable () {
-        if (!this.isEnabled() && (this.allowsHeadless() || SvChatScroller.isInRealBrowser())) {
+        if (!this.isEnabled() && (this.allowsHeadless() || SvPlatform.hasBrowserWindow())) {
             this.setIsEnabled(true);
             this.startFlushing();
             const [w, h] = this.viewportSize() || [null, null];
@@ -127,7 +132,7 @@
      * @category Recording
      */
     viewportSize () {
-        return SvChatScroller.isInRealBrowser() ? [globalThis.innerWidth, globalThis.innerHeight] : null;
+        return SvPlatform.hasBrowserWindow() ? [globalThis.innerWidth, globalThis.innerHeight] : null;
     }
 
     /**
@@ -155,6 +160,16 @@
      */
     flushIntervalMs () {
         return 4000;
+    }
+
+    /**
+     * @description The largest body a keepalive request may carry (the
+     * browser's limit is 64 KB, for all keepalive requests in flight).
+     * @returns {Number} bytes
+     * @category Configuration
+     */
+    maxKeepaliveBytes () {
+        return 60000;
     }
 
     /**
@@ -243,7 +258,7 @@
     // --- sending ---
 
     startFlushing () {
-        if (this.flushTimer() === null && SvChatScroller.isInRealBrowser()) {
+        if (this.flushTimer() === null && SvPlatform.hasBrowserWindow()) {
             this.setFlushTimer(setInterval(() => this.flush(false), this.flushIntervalMs()));
             // A raw listener (a framework diagnostic, like SvScrollView's input
             // timestamps): the last events go out as the page is hidden.
@@ -276,15 +291,19 @@
      * @category Sending
      */
     flush (isLeaving) {
-        const batch = this.unsentEvents();
+        let batch = this.unsentEvents();
         if (batch.length === 0) {
             return this;
         }
         const skipped = Math.max(0, (this.recordedCount() - this.sentCount()) - this.events().length);
-        this.setSentCount(this.sentCount() + skipped + batch.length);
         this.setBatchSeq(this.batchSeq() + 1);
-        const body = JSON.stringify(this.batchJson(batch, skipped));
-        if (!SvChatScroller.isInRealBrowser()) {
+        let body = JSON.stringify(this.batchJson(batch, skipped));
+        while (isLeaving && body.length > this.maxKeepaliveBytes() && batch.length > 1) {
+            batch = batch.slice(0, Math.ceil(batch.length / 2)); // a keepalive request carries at most 64 KB: send what fits
+            body = JSON.stringify(this.batchJson(batch, skipped));
+        }
+        this.setSentCount(this.sentCount() + skipped + batch.length);
+        if (!SvPlatform.hasBrowserWindow()) {
             return this;
         }
         try {
@@ -304,7 +323,8 @@
      */
     batchJson (batch, skipped) {
         return {
-            sessionId: this.currentContextId(),
+            contextId: this.currentContextId(),
+            traceId: this.traceId(),
             seq: this.batchSeq(),
             build: this.buildLabel(),
             viewport: this.viewportSize(),
