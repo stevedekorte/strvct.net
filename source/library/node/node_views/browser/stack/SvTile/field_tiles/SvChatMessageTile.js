@@ -806,8 +806,8 @@
      * @description A compacted working-line-only reply counts as not
      * visible, so SvTile.syncFromNode() keeps it hidden. Before, every sync
      * showed it again until compaction re-hid it (250 ms later during a tap
-     * or scroll): a block above the view flashing in and out, behind Dean's
-     * roll that "jumps way up then back".
+     * or scroll): a block above the view flashing in and out, behind a
+     * field report of a roll that "jumps way up then back".
      * @returns {Boolean}
      * @category Progress
      */

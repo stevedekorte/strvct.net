@@ -22,6 +22,10 @@
             slot.setAllowsNullValue(true);
         }
         {
+            const slot = this.newSlot("replyMark", 0); // counts replies finished or shown whole (subviewsScrollReplyMark); not stored
+            slot.setSlotType("Number");
+        }
+        {
             const slot = this.newSlot("shownWaiters", null); // Map: message → [promise], resolved when it stops being held
             slot.setSlotType("Map");
             slot.setAllowsNullValue(true);
@@ -71,12 +75,35 @@
         const current = this.disclosingMessage();
         if (message.isDisclosing() && !current) {
             this.setDisclosingMessage(message);
-        } else if (!message.isDisclosing() && current === message) {
+        } else if (!message.isDisclosing()) {
+            this.noteReplyShownWhole();
+        }
+        if (!message.isDisclosing() && current === message) {
             this.setDisclosingMessage(this.messages().find(m => m !== message && m.isDisclosing && m.isDisclosing()) || null);
         }
         this.resolveShownWaiters();
         this.didUpdateNode();
         return this;
+    }
+
+    /**
+     * @description A reply finished or was shown whole (its disclosure ended,
+     * or it completed): the view-side mark changes.
+     * @returns {SvConversation}
+     * @category Disclosure
+     */
+    noteReplyShownWhole () {
+        this.setReplyMark(this.replyMark() + 1);
+        return this;
+    }
+
+    /**
+     * @description A view-side hint: changes when a reply finishes or is shown whole.
+     * @returns {Number}
+     * @category Disclosure
+     */
+    subviewsScrollReplyMark () {
+        return this.replyMark();
     }
 
     /**

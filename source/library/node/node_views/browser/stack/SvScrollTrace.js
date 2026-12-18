@@ -260,8 +260,8 @@
     startFlushing () {
         if (this.flushTimer() === null && SvPlatform.hasBrowserWindow()) {
             this.setFlushTimer(setInterval(() => this.flush(false), this.flushIntervalMs()));
-            // A raw listener (a framework diagnostic, like SvScrollView's input
-            // timestamps): the last events go out as the page is hidden.
+            // A raw listener (a framework diagnostic, like the chat scroller's
+            // input listeners): the last events go out as the page is hidden.
             document.addEventListener("visibilitychange", () => {
                 if (document.visibilityState === "hidden") {
                     this.flush(true);

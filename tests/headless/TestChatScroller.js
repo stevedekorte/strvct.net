@@ -73,6 +73,7 @@ class FakeLayout {
         this.linkShown = false;
         this.followsGrowth = true;
         this.revealing = false; // a reply being revealed (the host's isRevealing)
+        this.replyMark = 0; // changes when a reply finishes or is shown whole (the host's replyMark)
         this.element = this.newScrollElement();
     }
 
@@ -178,6 +179,7 @@ class FakeLayout {
             tileElements: () => layout.tiles.slice(),
             followsGrowth: () => layout.followsGrowth,
             isRevealing: () => layout.revealing,
+            replyMark: () => layout.replyMark,
             setContinueLinkShown (b) {
                 const changed = layout.linkShown !== b;
                 layout.linkShown = b;
@@ -1002,6 +1004,55 @@ function onlyClampUndos (writes) {
         const top = layout.top;
         const w = writesIn(() => { reply.h = 900; scroller.onLayoutChanged("resize"); runFrames(16); });
         check(w.length === 0 && layout.top === top && layout.spacerHeight() === 0, "on -> off: no snap after the fact, no spacer; nothing moves");
+    }
+
+    console.log("\nsecond review (round 2)");
+    for (const how of ["a scroll up", "Continue to the latest"]) {
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        let shown = null;
+        scroller.expectOwnMessage(() => shown); // your message is not shown yet (the host's copy is slow)
+        if (how === "a scroll up") {
+            scroller.onWheelEvent({ deltaY: -40 });
+            layout.top -= 700;
+            scroller.onScrollEvent();
+        } else {
+            scroller.continueToLatest();
+            runFrames(16);
+        }
+        const top = layout.top;
+        const mode = scroller.mode();
+        const copy = layout.addTile(80);
+        shown = copy; // 2-3 s later the copy shows
+        const w = writesIn(() => { scroller.onLayoutChanged("resize"); runFrames(16); });
+        check(scroller.expectedSend() === null && layout.top === top && scroller.mode() === mode && !w.some(x => /send/.test(x.why)),
+            how + " while your message is not shown yet cancels the wait: when it shows, nothing pulls you back (" + (layout.top - top) + " px)");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        const card = layout.addTile(90);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        scroller.onPointerDownEvent({ target: card, offsetX: 10 }); // a roll tapped: held
+        const reply = layout.addTile(400); // the next reply arrives shown whole (the voice failed: nothing was revealed)
+        layout.replyMark += 1;
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        check(!scroller.isHeldByTap() && layout.top === layout.bottom(), "a reply shown whole (no reveal) ends a tap's hold, and it is followed");
+        reply.h += 0;
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const card = layout.addTile(90);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        scroller.onPointerDownEvent({ target: card, offsetX: 10 });
+        const top = layout.top;
+        const w = writesIn(() => { card.h += 60; scroller.onLayoutChanged("resize"); runFrames(16); });
+        check(scroller.isHeldByTap() && w.length === 0 && layout.top === top, "(while no reply has finished, the hold still holds: 0 writes)");
     }
 
     console.log("\nthe user wins");

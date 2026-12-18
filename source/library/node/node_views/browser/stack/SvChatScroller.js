@@ -32,7 +32,7 @@
  * moves.
  *
  * The host (SvScrollView) supplies element(), tileElements(),
- * followsGrowth(), isRevealing() and setContinueLinkShown(aBool).
+ * followsGrowth(), isRevealing(), replyMark() and setContinueLinkShown(aBool).
  *
  * Outside a real browser (a headless table host runs this code in Node) it
  * is a strict no-op: attach() does nothing and every entry point returns at
@@ -119,6 +119,11 @@
         {
             const slot = this.newSlot("isHeldByTap", false); // a tap on content (a button, a choice) holds the view until the next reveal
             slot.setSlotType("Boolean");
+        }
+        {
+            const slot = this.newSlot("tapReplyMark", null); // the host's reply mark when the tap began: a reply shown whole since ends the hold
+            slot.setSlotType("Number");
+            slot.setAllowsNullValue(true);
         }
         {
             const slot = this.newSlot("pointerWasInside", false); // the last pointer press was in this list: unfocused keys scroll it
@@ -219,7 +224,7 @@
     /**
      * @description Starts observing the list and its input. Raw passive
      * listeners: a framework-internal exception to the event-listener
-     * classes, as the scroll view's input timestamps were.
+     * classes (they only read the input; nothing is dispatched).
      * @returns {SvChatScroller}
      * @category Lifecycle
      */
@@ -480,6 +485,21 @@
     }
 
     /**
+     * @description Stops waiting for a sent message to show (the user went
+     * elsewhere first): when it shows, nothing moves.
+     * @param {String} why
+     * @returns {SvChatScroller}
+     * @category API
+     */
+    cancelExpectedSend (why) {
+        if (this.expectedSend()) {
+            this.setExpectedSend(null);
+            this.trace().record("sendShown", { cancelled: why });
+        }
+        return this;
+    }
+
+    /**
      * @description How long a sent message not yet shown is waited for.
      * @returns {Number} ms
      * @category Thresholds
@@ -525,6 +545,7 @@
             return this;
         }
         this.releaseTapHold("continue");
+        this.cancelExpectedSend("continue");
         this.changeMode("following", "continue");
         return this.springTo("bottom", "continue");
     }
@@ -585,6 +606,7 @@
     holdForTap (why) {
         if (!this.isHeldByTap() && !this.host().isRevealing()) {
             this.setIsHeldByTap(true);
+            this.setTapReplyMark(this.host().replyMark());
             if (this.spring() && this.spring().kind === "bottom") {
                 this.stopSpring("tap"); // a follow; your own send's snap still finishes
             }
@@ -842,6 +864,8 @@
     settle (g) {
         if (this.isHeldByTap() && this.host().isRevealing()) {
             this.releaseTapHold("reveal");
+        } else if (this.isHeldByTap() && this.host().replyMark() !== this.tapReplyMark()) {
+            this.releaseTapHold("replyShown"); // a reply finished or was shown whole (a voice that failed reveals all at once)
         }
         if (this.isFollowingGrowth() && !this.spring() && this.bottomOf(g) - g.top >= 2) { // not a sub-pixel rounding of the anchor
             this.springTo("bottom", "follow", g);
@@ -929,7 +953,8 @@
         this.setLastWritten(applied);
         this.setLastScrollTop(applied);
         this.setRest({ top: applied, height: g.height });
-        this.trace().record("write", { from: Math.round(from), to: Math.round(applied), target: Math.round(top), why: reason, caller: this.trace().callerSummary(1) });
+        const caller = reason.startsWith("spring:") ? undefined : this.trace().callerSummary(1); // a stack per spring frame cost dev ~60/s
+        this.trace().record("write", { from: Math.round(from), to: Math.round(applied), target: Math.round(top), why: reason, caller: caller });
         return applied;
     }
 
@@ -1287,6 +1312,7 @@
         this.stopSpring("user");
         this.markUserScrolling();
         if (dir === "up") {
+            this.cancelExpectedSend("scrolledUp"); // you went to read: your message showing later must not pull you back
             this.changeMode("reading", source);
         }
         this.trace().record("input", { src: source, dir: dir, mode: this.mode() });

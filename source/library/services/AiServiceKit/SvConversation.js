@@ -433,6 +433,9 @@
         // EARLIER messages (the story visibly moved past them) — re-derive
         this.scheduleDisplayLifetimeSweep();
         this.chatInputNode().setValueIsEditable(true);
+        if (aMsg.isResponse && aMsg.isResponse() && this.disclosingMessage() !== aMsg) {
+            this.noteReplyShownWhole(); // a reply completed, shown whole (one still being disclosed counts when its disclosure ends)
+        }
         if (aMsg.error() === null) {
             //const pmsg = aMsg.previousMessage()
             /*

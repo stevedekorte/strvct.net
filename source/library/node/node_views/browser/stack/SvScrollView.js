@@ -235,6 +235,18 @@
     }
 
     /**
+     * @description A number that changes when a reply finishes or is shown
+     * whole (the node's hint): a tap's hold ends then.
+     * @returns {Number}
+     * @category Chat Scrolling
+     */
+    replyMark () {
+        const contentView = this.contentView();
+        const node = contentView ? contentView.node() : null;
+        return node ? node.subviewsScrollReplyMark() : 0;
+    }
+
+    /**
      * @description Shows or hides the continue link.
      * @param {Boolean} aBool
      * @returns {Boolean} whether that changed it

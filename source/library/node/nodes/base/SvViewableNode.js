@@ -410,6 +410,17 @@
     }
 
     /**
+     * @description A number that changes when a reply in this node's
+     * subviews finishes or is shown whole (a chat's response completing, or
+     * its disclosure ending): a tap's hold on a following view ends then.
+     * @returns {Number}
+     * @category Layout
+     */
+    subviewsScrollReplyMark () {
+        return 0;
+    }
+
+    /**
      * @description The subnode that shows aSubnode in the views: itself,
      * unless the node replaced it with another (a chat swaps a guest's local
      * copy of a message for the host's).
