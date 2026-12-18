@@ -410,6 +410,18 @@
     }
 
     /**
+     * @description The subnode that shows aSubnode in the views: itself,
+     * unless the node replaced it with another (a chat swaps a guest's local
+     * copy of a message for the host's).
+     * @param {SvNode} aSubnode
+     * @returns {SvNode}
+     * @category Layout
+     */
+    subnodeShowing (aSubnode) {
+        return aSubnode;
+    }
+
+    /**
      * @description Whether a tap on this node's image (an image well) opens it
      * fitted to the window, in a temporary view a second tap closes
      * (SvImageZoomView). Opt-in, in the nodeShowsScrollbar idiom: a method

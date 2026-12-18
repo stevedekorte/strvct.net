@@ -68,6 +68,11 @@
             slot.setAllowsNullValue(true);
         }
         {
+            const slot = this.newSlot("expectedSend", null); // { find, until }: your sent message, not shown yet when the send was asked
+            slot.setSlotType("Object");
+            slot.setAllowsNullValue(true);
+        }
+        {
             const slot = this.newSlot("anchorTop", null); // its top in the content, as last measured: outlives its tile
             slot.setSlotType("Number");
             slot.setAllowsNullValue(true);
@@ -382,6 +387,7 @@
         }
         this.stopSpring("open");
         this.releaseTapHold("open");
+        this.setExpectedSend(null);
         this.setAnchorElement(null);
         this.setAnchorTop(null);
         this.setSpacerTo(0);
@@ -404,6 +410,7 @@
             return this;
         }
         this.setLandingUntil(0);
+        this.setExpectedSend(null);
         this.releaseTapHold("send");
         this.setAnchorElement(tileElement);
         this.setAnchorTop(null);
@@ -411,6 +418,62 @@
         this.trace().record("send", {});
         const g = this.layoutPass("send"); // sizes the spacer first
         return g ? this.springTo("anchor", "send", g) : this;
+    }
+
+    /**
+     * @description You sent a message, which may not be shown yet (a guest's
+     * own message can appear only when the host's copy of it does): find()
+     * returns its tile's element, or null while it is not shown. Shown now,
+     * the send goes ahead; otherwise each layout pass asks again (its tile
+     * appearing resizes the list) until it shows or expectSendMs() passes.
+     * @param {Function} find - () => Element|null
+     * @returns {SvChatScroller}
+     * @category API
+     */
+    expectOwnMessage (find) {
+        if (!this.isAttached()) {
+            return this;
+        }
+        const element = find();
+        this.trace().record("sendAsked", { shown: !!element });
+        if (element) {
+            this.setExpectedSend(null);
+            return this.didSendOwnMessage(element);
+        }
+        this.setExpectedSend({ find: find, until: performance.now() + this.expectSendMs() });
+        return this;
+    }
+
+    /**
+     * @description How long a sent message not yet shown is waited for.
+     * @returns {Number} ms
+     * @category Thresholds
+     */
+    expectSendMs () {
+        return 10000;
+    }
+
+    /**
+     * @description In a layout pass: the sent message we wait for has shown
+     * up (the send goes ahead: true), or the wait is over.
+     * @returns {Boolean} whether the send went ahead
+     * @category API
+     */
+    sendIfExpectedShown () {
+        const expected = this.expectedSend();
+        if (!expected) {
+            return false;
+        }
+        const element = expected.find();
+        if (!element && performance.now() < expected.until) {
+            return false;
+        }
+        this.setExpectedSend(null);
+        this.trace().record("sendShown", { shown: !!element });
+        if (element) {
+            this.didSendOwnMessage(element);
+        }
+        return !!element;
     }
 
     /**
@@ -628,7 +691,9 @@
      * @category Layout
      */
     onLayoutChanged (reason) {
-        this.layoutPass(reason);
+        if (!this.sendIfExpectedShown()) { // a send that went ahead has run its own pass
+            this.layoutPass(reason);
+        }
         return this;
     }
 

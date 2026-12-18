@@ -886,6 +886,51 @@ function onlyClampUndos (writes) {
         check(seen.getBoundingClientRect().top === before, "willInsertAbove with no tile remembered: it finds one first, and nothing seen moves");
     }
 
+    console.log("\nyour message shown when the send is asked, or later (a field report, 2026-12-18)");
+    for (const narrationOn of [false, true]) {
+        const label = narrationOn ? "narration on" : "narration off";
+        {
+            const { layout, scroller } = newChat(30, 100, 800);
+            layout.followsGrowth = narrationOn;
+            const mine = layout.addTile(80);
+            scroller.expectOwnMessage(() => mine);
+            runFrames(16);
+            check(layout.top === layout.tileTop(mine), label + ", shown when asked: your message goes to the top");
+        }
+        {
+            const { layout, scroller } = newChat(30, 100, 800);
+            layout.followsGrowth = narrationOn;
+            let shown = null; // the send is asked before the message shows: only the host's copy will show it
+            scroller.expectOwnMessage(() => shown);
+            runFrames(16);
+            const before = layout.top;
+            const copy = layout.addTile(80); // ~170 ms later the copy appears...
+            shown = copy;
+            scroller.onLayoutChanged("resize"); // ...and its tile resizes the list
+            runFrames(16);
+            check(before !== layout.top && layout.top === layout.tileTop(copy), label + ", shown later (a different tile): it still goes to the top (" + layout.top + " / " + layout.tileTop(copy) + ")");
+            const w = writesIn(() => {
+                const reply = layout.addTile(200);
+                scroller.onLayoutChanged("resize");
+                reply.h = narrationOn ? 300 : 1500;
+                scroller.onLayoutChanged("resize");
+                runFrames(16);
+            });
+            if (!narrationOn) {
+                check(w.length === 0 && layout.top === layout.tileTop(copy), "and then, narration off, nothing moves");
+            }
+        }
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.expectOwnMessage(() => null);
+        scroller.setExpectedSend(Object.assign(scroller.expectedSend(), { until: performance.now() - 1 }));
+        layout.addTile(50);
+        scroller.onLayoutChanged("resize");
+        check(scroller.expectedSend() === null && layout.top !== null, "a message that never shows is given up");
+        runFrames(16); // (the follow it started finishes here, not in the next check)
+    }
+
     console.log("\nthe user wins");
     {
         const { layout, scroller } = newChat(30, 100);

@@ -101,7 +101,9 @@
      * Handles the didSendOwnMessage note (delivered by this node view's own
      * observation of its node, like every note it sends): the scroller puts that message's
      * tile at the top. Deferred a turn: the note is posted before the views
-     * sync, so the tile may not exist yet.
+     * sync, so the tile may not exist yet; and it may not be shown for a
+     * while (a guest's message can show only when the host's copy does), so
+     * the scroller waits for it.
      * @param {SvNotification} aNote - Its info is the sent message.
      * @returns {SvScrollContentView} The current instance.
      * @category Scrolling
@@ -110,14 +112,25 @@
         const message = aNote.info();
         this.addWeakTimeout(() => {
             this.syncFromNodeNow(); // so the tile exists
-            const tile = message ? this.subviewForNode(message) : null;
             const scroller = this.scrollView() ? this.scrollView().chatScroller() : null;
-            SvScrollTrace.shared().record("sendAsked", { shown: !!tile });
-            if (tile && scroller) {
-                scroller.didSendOwnMessage(tile.element());
+            if (message && scroller) {
+                scroller.expectOwnMessage(() => this.shownTileElementFor(message)); // shown now, or when it shows
             }
         }, 0);
         return this;
+    }
+
+    /**
+     * The element of the tile showing a message, if one is shown: the node
+     * says which subnode shows it (itself, or one that replaced it).
+     * @param {SvNode} message
+     * @returns {Element|null}
+     * @category Scrolling
+     */
+    shownTileElementFor (message) {
+        const node = this.node();
+        const tile = node ? this.subviewForNode(node.subnodeShowing(message)) : null;
+        return (tile && tile.element().isConnected) ? tile.element() : null;
     }
 
     /**
