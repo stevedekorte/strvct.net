@@ -1055,6 +1055,50 @@ function onlyClampUndos (writes) {
         check(scroller.isHeldByTap() && w.length === 0 && layout.top === top, "(while no reply has finished, the hold still holds: 0 writes)");
     }
 
+    console.log("\nthe continue link: whenever content is below the view, in any mode (a field report, 2026-12-18)");
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const card = layout.addTile(90);
+        scroller.onLayoutChanged("resize");
+        runFrames(16);
+        scroller.onPointerDownEvent({ target: card, offsetX: 10 }); // narration on, a roll tapped: held
+        layout.addTile(300); // what comes below it is not followed
+        scroller.onLayoutChanged("resize");
+        check(scroller.isHeldByTap() && layout.linkShown, "a tap's hold with text below the fold: the link shows");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        scroller.onWheelEvent({ deltaY: -40 });
+        layout.top -= 300;
+        scroller.onScrollEvent();
+        check(scroller.mode() === "reading" && layout.linkShown, "narration on, reading with text below: the link shows");
+        scroller.onWheelEvent({ deltaY: 40 });
+        layout.top = layout.bottom();
+        scroller.onScrollEvent();
+        check(!layout.linkShown, "back at the bottom: it hides");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        const seen = [];
+        layout.addTile(500); // narration on, following: a reply grows and the view glides
+        scroller.onLayoutChanged("resize");
+        while (frames.length) {
+            runFrames(16, 1);
+            seen.push(layout.linkShown);
+        }
+        check(seen.length > 5 && seen.every(x => !x), "an ordinary following glide never flashes it (" + seen.length + " frames)");
+    }
+    {
+        const { layout, scroller } = newChat(30, 100, 800);
+        layout.followsGrowth = false;
+        const mine = layout.addTile(80);
+        scroller.didSendOwnMessage(mine);
+        runFrames(16);
+        layout.addTile(1200);
+        scroller.onLayoutChanged("resize");
+        check(layout.linkShown && layout.top === layout.tileTop(mine), "narration off, your message pinned, the reply past the fold: the link shows");
+    }
+
     console.log("\nthe user wins");
     {
         const { layout, scroller } = newChat(30, 100);

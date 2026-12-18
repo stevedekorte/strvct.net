@@ -1395,15 +1395,27 @@
     // --- the continue link ---
 
     /**
-     * @description "Continue to the latest" shows when the view is not
-     * following growth and there is content below; never at the bottom.
+     * @description "Continue to the latest" shows whenever shown content
+     * extends below the view, in any mode: reading, a tap's hold, narration
+     * off with your message pinned. Never at the bottom, and not while the
+     * view is gliding there anyway (following growth, or a spring to the
+     * bottom), so an ordinary follow does not flash it.
      * @param {Object} g - measure(), with top as it now is
      * @returns {SvChatScroller}
      * @category Link
      */
+    /**
+     * @description Whether the view is on its way to the bottom by itself:
+     * following growth (the next pass glides), or a spring to the bottom.
+     * @returns {Boolean}
+     * @category Link
+     */
+    isGlidingToBottom () {
+        return this.isFollowingGrowth() || !!(this.spring() && this.spring().kind === "bottom");
+    }
+
     updateContinueLink (g) {
-        const following = this.isFollowingGrowth() || (this.spring() && this.spring().kind === "bottom");
-        const shows = !following && !this.isAtBottom(g);
+        const shows = !this.isAtBottom(g) && !this.isGlidingToBottom();
         if (this.host().setContinueLinkShown(shows)) {
             this.trace().record("link", { show: shows });
         }
