@@ -463,7 +463,7 @@
         const userMsg = this.newUserMessage();
         this.prepareUserInputMessage(userMsg, v);
         userMsg.setIsComplete(true); // this should trigger a requestResponse
-        this.requestAnchorOnMessage(userMsg);
+        this.noteOwnMessageSent(userMsg);
         SvSimpleSynth.clone().playSendBeep();
     }
 
