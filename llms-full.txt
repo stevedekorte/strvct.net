@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-23 · 846b85ec
+Site build: STRVCT · 2026-12-23 · 899311ec
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -6239,6 +6239,7 @@ Design ideas, architectural directions, and planned improvements, with a meta pl
 - [Accessibility Testing & Tuning](Accessibility%20Testing%20%26%20Tuning/index.html)
 - [Case Studies](Case%20Studies/index.html)
 - [Table Arrangement](Table%20Arrangement/index.html) — Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
+- [Undo & Redo](Undo%20%26%20Redo/index.html) — One undo stack per document, where a step is everything one user action changed. Transactions already record what a step needs; undoing makes a new edit rather than rewinding history.
 
 ## Ideas & Directions
 
@@ -8007,7 +8008,7 @@ Capabilities that the naked objects architecture makes possible at the framework
 
 | Candidate | Where it goes |
 | --- | --- |
-| Undo / redo | Its own plan when wanted, built on slot-change notifications and `pool.transaction()` |
+| Undo / redo | [Undo & Redo](../Undo%20%26%20Redo/) (design proposed 2026-12-23) |
 | Search & filtering | [Tile Container Views](../Tile%20Container%20Views/) (container chrome, and search over windowed collections) |
 | Data validation | [JSON Schema](../JSON%20Schema/) (validation against the same annotations) |
 | Automated testing | An idea until wanted |
@@ -8565,6 +8566,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [AI Services](../../Services/AI%20Services/) (tools and object messages) | Built 2026-12-14 to 12-15 | No plan page; see [above](#ai-tools-and-object-messages-done-2026-12-15). Ordinary tools got required parameters on 12-15. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Measuring tool built | Next step 2 above: measure the app with `?navtiming=1`, then choose the fix. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
+| [Undo & Redo](../Undo%20%26%20Redo/) | Design proposed | Written 2026-12-23, with open questions. Starts with a spike: can a deleted subtree be put back, stored and synced? |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
 | [Boot Loading View](../Boot%20Loading%20View/) | Shipped | In production; its deferred items stay deferred. |
 | [Summary Format](../Summary%20Format/) | Phase 1 shipped | Template rendering (2026-08-06); the structured editor is not started. |
@@ -8625,7 +8627,6 @@ Contacts can run as early as step 2, as a gap-finder; what it finds comes back t
 
 - **The [First Principles](../../First%20Principles/) essay** is on hold (2026-11-23) until after the Thanksgiving break, or when Steve has time. He edits it by hand first, then asks for help.
 
-- **Undo / redo** has no other home. Write it as its own plan when wanted, built on slot-change notifications and `pool.transaction()`.
 - **Schema migration.** Class renames are handled (`classNameConversionMap()`); slot type changes and custom migrations aren't. Write a plan when a real type change needs it, taking in the migration item from Emergent Capabilities.
 - **Choosing lazy slots by default** (from [Lazy Slots](../Lazy%20Slots/#what-remains)): whether windowed or pool-backed collections should be lazy without being asked.
 
