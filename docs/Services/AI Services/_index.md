@@ -296,6 +296,14 @@ The verb's method hands the call to `SvObjectMessageDispatcher`, which finds the
 
 Each refusal settles the call with an error the AI can act on: no object with that `jsonId`; a method that is not one of the type's messages (listing the type's messages, with their args, and naming the type that has the method when it is another's); `args` that do not fit (with the method's parameter schema; every declared parameter is required unless declared with `addOptionalParameter`, or `"optional": true` in a raw dict, and the prompt marks an optional one with `?`; an argument the method does not declare is refused by name, with the declared ones listed; a parameter typed by a class must be an object, and its inside is the method's to check, since an argument describes an object by value); or the method's own refusal, prefixed with the object and the method.
 
+### A message every JSON group answers: `adjust`
+
+`SvJsonGroup_adjust` gives every `SvJsonGroup` one message, `adjust({ field, by })`: add `by` to a number field, kept within the field's limits. `field` is the field's name on the target, or a slash-separated path to it from the target (`combat/stats/hitPoints/currentHitPoints`). The answer has `before`, `after`, `applied` and `unapplied` (the part a limit refused), with facts naming the limit.
+
+It knows no rules, only arithmetic and the limits the slot declares: `setMinimum`, `setMaximum`, and `setMaximumSlotName("maxPoints")`, a maximum read from a sibling slot's current value (`Slot.numberBoundsOn(instance)`). What a change means, and the order changes apply in, belong to the caller, for an AI its prompt. Over a patch, the change is relative, so an edit made since the AI last read the value is kept, and the AI learns what a limit refused. The write is a JSON patch, so it is checked, joins the call's transaction and reaches other players like one, and it reaches exactly the fields a patch can: number slots in the JSON schema.
+
+A message that two or more advertised types inherit from a class that is not advertised itself (as every JSON group inherits `adjust`) is listed once by `protocolsPrompt()`, in a block for that class, rather than under each type.
+
 ### Options
 
 The tool options (timing, blocking, silent success or error, externally completed) may be declared on a message method; its call then follows them. A message that declares none follows its verb. A message declared externally completed that answers nothing is left for a person to settle, like a tool waiting on a dice roll.

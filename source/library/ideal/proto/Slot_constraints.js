@@ -173,6 +173,51 @@
         return this.getAnnotation("maxItems");
     }
 
+    // --- a number bounded by another slot ---
+
+    /**
+     * @description Names a sibling slot whose current value is this number's
+     * upper bound (a current amount kept at or below its maximum). Not a JSON
+     * Schema keyword: the bound depends on the instance, so asJsonSchema and
+     * the setter do not see it. Read through numberBoundsOn(), which a
+     * relative change (SvJsonGroup_adjust) clamps to.
+     * @param {String|undefined} slotName - undefined removes it.
+     * @returns {Slot}
+     * @category Constraints
+     */
+    setMaximumSlotName (slotName) {
+        if (slotName === undefined) {
+            this.annotations().delete("maximumSlotName");
+            return this;
+        }
+        return this.setAnnotation("maximumSlotName", slotName);
+    }
+
+    maximumSlotName () {
+        return this.getAnnotation("maximumSlotName");
+    }
+
+    /**
+     * @description The range a number held by this slot on an instance may
+     * take: minimum and maximum as declared, the maximum lowered to the
+     * sibling slot's value when one is named (setMaximumSlotName). An
+     * unbounded side is -Infinity / Infinity.
+     * @param {Object} anInstance
+     * @returns {{min: Number, max: Number}}
+     * @category Constraints
+     */
+    numberBoundsOn (anInstance) {
+        const min = Type.isNumber(this.minimum()) ? this.minimum() : -Infinity;
+        const declaredMax = Type.isNumber(this.maximum()) ? this.maximum() : Infinity;
+        return { min: min, max: Math.min(declaredMax, this.siblingMaximumOn(anInstance)) };
+    }
+
+    siblingMaximumOn (anInstance) {
+        const name = this.maximumSlotName();
+        const value = name ? anInstance[name]() : undefined;
+        return Type.isNumber(value) ? value : Infinity;
+    }
+
     // --- JSON Schema ---
 
     /**
