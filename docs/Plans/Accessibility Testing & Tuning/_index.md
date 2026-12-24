@@ -2,7 +2,7 @@
 
 Validating and refining the framework's ARIA implementation across screen readers, devices, and applications.
 
-**Status:** ongoing; checked against the code 2026-11-23. **Built 2026-11-23:** the [navigation announcements](#navigation-announcement-mechanism), and the breadcrumb bar's `aria-current="location"` put back (it was lost when the bar became `SvBreadCrumbsView` on 2026-06-12). Both are checked in Chromium by `tests/e2e/navigation-announcements.spec.js` in the app repo, which reads the live region's text and attributes. **Not yet heard with a screen reader**: a pass with VoiceOver is the next check. What this plan waited on is done: [Browser Cleanup](../Browser%20Cleanup/) is built and its compaction coordinator released (2026-11-22). **Order:** the VoiceOver check of the announcements; the automated checks (last section), which do not exist yet in either repo; then the manual screen-reader passes, which no longer wait: the first [Tile Container Views](../Tile%20Container%20Views/) grid is built (2026-11-23), with the list role a list has.
+**Status:** ongoing; checked against the code 2026-11-23. **Built 2026-11-23:** the [navigation announcements](#navigation-announcement-mechanism), and the breadcrumb bar's `aria-current="location"` put back (it was lost when the bar became `SvBreadCrumbsView` on 2026-06-12). Both are checked in Chromium by `tests/e2e/navigation-announcements.spec.js` in the app repo, which reads the live region's text and attributes. **Not yet heard with a screen reader**: a pass with VoiceOver is the next check. What this plan waited on is done: [Browser Cleanup](../Browser%20Cleanup/) is built and its compaction coordinator released (2026-11-22). **Order:** the VoiceOver check of the announcements; the automated checks ([built 2026-12-23](#automated-regression-testing)); then the manual screen-reader passes, which no longer wait: the first [Tile Container Views](../Tile%20Container%20Views/) grid is built (2026-11-23), with the list role a list has.
 
 ## Overview
 
@@ -88,6 +88,24 @@ WCAG 1.4.4 requires content to be usable at 200% text size.
 
 ## Automated Regression Testing
 
-- Evaluate integrating axe-core or similar into the test suite for automated ARIA validation
-- Consider adding Playwright accessibility assertions for critical navigation paths
-- Set up CI checks that flag new accessibility regressions
+**Built 2026-12-23.** `npm run test:accessibility` boots a small app (`tests/accessibility/fixture/`) in headless Chromium, visits six states (a list, a leaf, an empty column, fields, options), and checks each in two ways:
+
+- **The outline a screen reader is given** (roles, names, states) must match `tests/accessibility/expected/<state>.yml`. This catches a lost role or label. After an intended change, rewrite the files with `-- --update` and read the diff.
+- **axe-core** reports elements that break an accessibility rule. What it found at the start is listed in `known-issues.json`. A new issue fails the run, and so does a listed one that is gone, so the list only shrinks.
+
+It needs a browser (`npx playwright install chromium`), so it is separate from `npm test`. It does not run in CI: the repo has no test workflow. axe finds only part of what a person with a screen reader would, so the manual passes above still matter.
+
+**Its first find, fixed the same day:** action tiles were announced as links. `SvActionFieldTile` set `button` when created, and each sync replaced it with `SvTile`'s `link`.
+
+### Known issues to work through
+
+| Issue | Where | What it means |
+|---|---|---|
+| `aria-required-children` | `SvTilesView`, `SvOptionsNodeTile` | A `list` must hold `listitem`s, but the tiles in it are links, groups and buttons. An options tile is a `listbox` with no options in it: they are in the next column. |
+| `aria-allowed-attr` | `SvFieldTile`, `SvStringFieldTile` | `aria-readonly`, `aria-required` and similar are not allowed on role `group`. They belong on the element that holds the value. |
+| `tabindex` | `SvBrowserView`, `SvTilesView`, `SvTextView` | Positive tab indexes, which override the page's natural tab order. |
+| `color-contrast` | tile subtitles; the empty column's "add item" | 3.76 and 2.71 to 1 in the default theme, where 4.5 is the minimum. An app's own theme may differ. |
+| `landmark-unique` | `SvStackView` | Each column is a `navigation` landmark with no name, so they can't be told apart. |
+| `label-content-name-mismatch` | `SvTitledTile` | The name is the title only, while the tile also shows a subtitle (given as the description). Probably fine as it is. |
+
+The first two affect every list and field, and changing roles changes what is heard, so settle them with a screen reader at hand.

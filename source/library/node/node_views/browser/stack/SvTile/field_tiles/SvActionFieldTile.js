@@ -290,4 +290,17 @@
         return (node && !node.isEnabled()) ? true : null;
     }
 
+    // --- ARIA accessibility getters ---
+
+    /**
+     * @description Returns the ARIA role for this action. Without it, each sync
+     * replaced the "button" set in init() with SvTile's "link".
+     * @returns {string} The ARIA role.
+     * @category Accessibility
+     */
+    ariaRole () {
+        const node = this.node();
+        return (node && node.nodeAriaRole()) || "button";
+    }
+
 }.initThisClass());

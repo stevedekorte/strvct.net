@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Accessibility fixture</title>
+    <style>html, body { margin: 0; height: 100%; }</style>
+</head>
+<body>
+    <script type="module" src="strvct/source/boot/SvGlobals.js"></script>
+    <script type="module" src="strvct/source/boot/SvPlatform.js"></script>
+    <script type="module">await SvPlatform.asyncSetup();</script>
+    <script type="module" src="strvct/source/boot/StrvctFile.js"></script>
+    <script type="module" src="strvct/source/boot/SvBootLoader.js"></script>
+    <script type="module">await SvBootLoader.asyncRun();</script>
+</body>
+</html>

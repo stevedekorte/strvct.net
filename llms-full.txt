@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-23 · 091eb2d6
+Site build: STRVCT · 2026-12-23 · cfdd171b
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -6264,7 +6264,7 @@ Source: /docs/Plans/Accessibility%20Testing%20%26%20Tuning/
 
 Validating and refining the framework's ARIA implementation across screen readers, devices, and applications.
 
-**Status:** ongoing; checked against the code 2026-11-23. **Built 2026-11-23:** the [navigation announcements](#navigation-announcement-mechanism), and the breadcrumb bar's `aria-current="location"` put back (it was lost when the bar became `SvBreadCrumbsView` on 2026-06-12). Both are checked in Chromium by `tests/e2e/navigation-announcements.spec.js` in the app repo, which reads the live region's text and attributes. **Not yet heard with a screen reader**: a pass with VoiceOver is the next check. What this plan waited on is done: [Browser Cleanup](../Browser%20Cleanup/) is built and its compaction coordinator released (2026-11-22). **Order:** the VoiceOver check of the announcements; the automated checks (last section), which do not exist yet in either repo; then the manual screen-reader passes, which no longer wait: the first [Tile Container Views](../Tile%20Container%20Views/) grid is built (2026-11-23), with the list role a list has.
+**Status:** ongoing; checked against the code 2026-11-23. **Built 2026-11-23:** the [navigation announcements](#navigation-announcement-mechanism), and the breadcrumb bar's `aria-current="location"` put back (it was lost when the bar became `SvBreadCrumbsView` on 2026-06-12). Both are checked in Chromium by `tests/e2e/navigation-announcements.spec.js` in the app repo, which reads the live region's text and attributes. **Not yet heard with a screen reader**: a pass with VoiceOver is the next check. What this plan waited on is done: [Browser Cleanup](../Browser%20Cleanup/) is built and its compaction coordinator released (2026-11-22). **Order:** the VoiceOver check of the announcements; the automated checks ([built 2026-12-23](#automated-regression-testing)); then the manual screen-reader passes, which no longer wait: the first [Tile Container Views](../Tile%20Container%20Views/) grid is built (2026-11-23), with the list role a list has.
 
 ## Overview
 
@@ -6350,9 +6350,27 @@ WCAG 1.4.4 requires content to be usable at 200% text size.
 
 ## Automated Regression Testing
 
-- Evaluate integrating axe-core or similar into the test suite for automated ARIA validation
-- Consider adding Playwright accessibility assertions for critical navigation paths
-- Set up CI checks that flag new accessibility regressions
+**Built 2026-12-23.** `npm run test:accessibility` boots a small app (`tests/accessibility/fixture/`) in headless Chromium, visits six states (a list, a leaf, an empty column, fields, options), and checks each in two ways:
+
+- **The outline a screen reader is given** (roles, names, states) must match `tests/accessibility/expected/<state>.yml`. This catches a lost role or label. After an intended change, rewrite the files with `-- --update` and read the diff.
+- **axe-core** reports elements that break an accessibility rule. What it found at the start is listed in `known-issues.json`. A new issue fails the run, and so does a listed one that is gone, so the list only shrinks.
+
+It needs a browser (`npx playwright install chromium`), so it is separate from `npm test`. It does not run in CI: the repo has no test workflow. axe finds only part of what a person with a screen reader would, so the manual passes above still matter.
+
+**Its first find, fixed the same day:** action tiles were announced as links. `SvActionFieldTile` set `button` when created, and each sync replaced it with `SvTile`'s `link`.
+
+### Known issues to work through
+
+| Issue | Where | What it means |
+|---|---|---|
+| `aria-required-children` | `SvTilesView`, `SvOptionsNodeTile` | A `list` must hold `listitem`s, but the tiles in it are links, groups and buttons. An options tile is a `listbox` with no options in it: they are in the next column. |
+| `aria-allowed-attr` | `SvFieldTile`, `SvStringFieldTile` | `aria-readonly`, `aria-required` and similar are not allowed on role `group`. They belong on the element that holds the value. |
+| `tabindex` | `SvBrowserView`, `SvTilesView`, `SvTextView` | Positive tab indexes, which override the page's natural tab order. |
+| `color-contrast` | tile subtitles; the empty column's "add item" | 3.76 and 2.71 to 1 in the default theme, where 4.5 is the minimum. An app's own theme may differ. |
+| `landmark-unique` | `SvStackView` | Each column is a `navigation` landmark with no name, so they can't be told apart. |
+| `label-content-name-mismatch` | `SvTitledTile` | The name is the title only, while the tile also shows a subtitle (given as the description). Probably fine as it is. |
+
+The first two affect every list and field, and changing roles changes what is heard, so settle them with a screen reader at hand.
 
 
 ---
@@ -8558,7 +8576,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [JSON Schema](../JSON%20Schema/) | Slot constraints built | A slot's `minimum`, `maxLength`, `pattern` and the rest reach the schema, the field's error text, ARIA and a refused AI patch. The app declares its first few. Class-level keywords and type unions are left. |
 | [Browser Cleanup](../Browser%20Cleanup/) | Built | All four parts: the entry point (2026-11-19, second pass 2026-11-23), the compaction coordinator (released 2026-11-22), composable breadcrumbs and the companion (2026-06-12). The companion's missing hints wait for a node that uses one. |
 | [Compaction Coordinator](../Compaction%20Coordinator/) | Released | Parts A to D in production 2026-11-22; C and D had no outside review. The rest of part D waits for cases. |
-| [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. No automated checks yet. |
+| [Accessibility Testing & Tuning](../Accessibility%20Testing%20%26%20Tuning/) | Started | Navigation announcements and the breadcrumbs' `aria-current` built 2026-11-23, checked in Chromium; a VoiceOver check is next. Automated checks built 2026-12-23 (`npm run test:accessibility`), with a list of known issues to work through. |
 | [Tile Container Views](../Tile%20Container%20Views/), [Tile Views](../Tile%20Views/) | Grid built | The wrapping grid is built (2026-11-23), first used by artwork; the table and scrolling follow. Large collections rewritten around windowed collections. |
 | [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
 | [Records Server](../Records%20Server/) | Steps 1 to 6 built 2026-12-13 | In undreamedof.ai's production by 2026-12-15: its records go through the shared core. Next: a Spanner notifier, if several servers need watch. |
