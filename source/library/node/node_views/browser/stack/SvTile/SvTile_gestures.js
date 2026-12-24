@@ -56,7 +56,11 @@
         const methodName = "just" + keyModifiers.join("") + "Tap";
         try {
             if (this[methodName]) {
-                this[methodName].apply(this);
+                if (SvNavigationTimer.isTiming()) { // ?navtiming=1
+                    SvNavigationTimer.shared().timeTap(this, aGesture.upEvent(), () => this[methodName].apply(this));
+                } else {
+                    this[methodName].apply(this);
+                }
             }
         } finally {
             this.setIsDepressed(false);
