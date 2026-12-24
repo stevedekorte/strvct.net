@@ -1,0 +1,13 @@
+[
+    "aria-allowed-attr: SvFieldTile",
+    "aria-allowed-attr: SvStringFieldTile",
+    "aria-required-children: SvOptionsNodeTile",
+    "aria-required-children: SvTilesView",
+    "color-contrast: SvDomView",
+    "color-contrast: SvTileSubtitleView",
+    "label-content-name-mismatch: SvTitledTile",
+    "landmark-unique: SvStackView",
+    "tabindex: SvBrowserView",
+    "tabindex: SvTextView",
+    "tabindex: SvTilesView"
+]
