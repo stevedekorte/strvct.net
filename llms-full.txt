@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-23 · 899311ec
+Site build: STRVCT · 2026-12-23 · 091eb2d6
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -8838,7 +8838,7 @@ What it does not do: time arrow keys or navigation from code, or subtract time s
 | --- | --- |
 | As it was | 230 ms |
 | Listeners copy their settings once, when they start (built) | 185 ms |
-| And each class remembers which slots need setting up (tried, not kept) | 139 ms |
+| And each class remembers which slots need setting up (built) | 140 ms |
 
 **The time is spent creating tiles, not laying them out.** Style and layout together were about 3 ms a visit. Creating a tile costs about three quarters of a millisecond, and all of a column's tiles are created before the first paint, on every visit: leaving a column discards its views.
 
@@ -8849,11 +8849,11 @@ Within a tile, the large parts are its event listeners (about 27 active ones eac
 ### Choices
 
 1. **Listeners copy once.** `SvEventSetListener` handed its target, delegate and capture setting to each of its listeners on every change, then again on starting. Now only on starting. Small and safe.
-2. **Remember which slots need setting up**, per class, in `ProtoClass.initializeSlots()` and `finalInitSlots()`. This speeds up creating *every* object, not only tiles. But a slot's settings can change after its class is defined (a category adds a slot, an override changes one), so the remembered list must be dropped when that happens. It needs its own change and tests.
+2. **Remember which slots need setting up**, per class, in `ProtoClass.initializeSlots()` and `finalInitSlots()`. This speeds up creating *every* object, not only tiles: across the framework's classes, 96% of slots need nothing. A slot's settings can change after its class is defined (a category adds a slot, an override changes one), so `Slot.noteSetupChanged()` makes every class work its list out again. Built 2026-12-24 (`ProtoClass.slotsNeedingSetup()`, `TestSlotsNeedingSetup`).
 3. **Create the visible tiles first**, and the rest over the next frames. The only choice whose first paint does not grow with the column. It is also the largest: scrolling to a tile, selecting it and the keyboard all assume every tile exists.
 4. **Keep a column's views when leaving it.** Helps revisits only, and costs memory.
 
-**Recommendation:** 1 now, 2 next, and 3 only if measurements in the app show long columns are what people wait for.
+**Recommendation:** 1 and 2 are built. Do 3 only if measurements in the app show long columns are what people wait for.
 
 ## Picking this up cold
 
