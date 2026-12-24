@@ -646,6 +646,7 @@
         slot.setOwner(this);
         this.slotsMap().set(slotName, slot);
         this.allSlotsMap().set(slotName, slot);
+        ideal.Slot.noteSetupChanged();
 
         return slot;
     }
@@ -870,9 +871,31 @@
      * @category Initialization
      */
     initializeSlots () {
-        this.thisPrototype().allSlotsMap().forEach(slot => {
+        this.thisPrototype().slotsNeedingSetup().init.forEach(slot => {
             slot.onInstanceInitSlot(this);
         });
+    }
+
+    /**
+     * Called on a prototype: the slots that need work when an instance is created,
+     * in slot order. Most slots need none, and looping over all of them was a fifth
+     * of the time a long column took to open (docs/Plans/Navigation Feedback).
+     * Remembered per class until Slot.setupVersion() changes.
+     * @returns {{version: number, init: Array<Slot>, finalInit: Array<Slot>}}
+     * @category Initialization
+     */
+    slotsNeedingSetup () {
+        const version = ideal.Slot.setupVersion();
+        // own property: a subclass must not use its parent's list
+        if (!Object.hasOwn(this, "_slotsNeedingSetup") || this._slotsNeedingSetup.version !== version) {
+            const slots = Array.from(this.allSlotsMap().values());
+            Object.defineSlot(this, "_slotsNeedingSetup", {
+                version: version,
+                init: slots.filter(slot => slot.needsInstanceInit()),
+                finalInit: slots.filter(slot => slot.needsInstanceFinalInit())
+            });
+        }
+        return this._slotsNeedingSetup;
     }
 
     /**
@@ -888,7 +911,7 @@
      * @category Initialization
      */
     finalInitSlots () {
-        this.thisPrototype().allSlotsMap().forEach(slot => {
+        this.thisPrototype().slotsNeedingSetup().finalInit.forEach(slot => {
             slot.onInstanceFinalInitSlot(this);
         });
     }
