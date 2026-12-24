@@ -77,6 +77,17 @@ function defineClasses () {
                 numberSlot(this, "drift", 0); // unbounded
             }
             {
+                numberSlot(this, "picked", 0).setValidValues([0, 1, 2, 3, 4]);
+            }
+            {
+                numberSlot(this, "suggested", 0).setValidValues([0, 1, 2]).setValidValuesArePermissive(true);
+            }
+            {
+                const slot = numberSlot(this, "usesOfAny", 0);
+                slot.setMaximumSlotName("maxPoints");
+                slot.setZeroMaximumMeansUnlimited(true);
+            }
+            {
                 const slot = this.newSlot("label", "x");
                 slot.setSlotType("String");
                 slot.setIsInJsonSchema(true);
@@ -133,12 +144,48 @@ function checkChanges () {
     check(vitals.currentPoints() === 20 && r.unapplied === 80, "0 by +100 stops at the sibling maxPoints 20, 80 unapplied");
     check(r.facts.some(f => f.includes("maximum 20")), "…and a fact names the maximum");
     vitals.setMaxPoints(15);
+    r = vitals.adjust({ field: "currentPoints", by: 5 });
+    check(r.after === 20 && vitals.currentPoints() === 20 && r.applied === 0 && r.unapplied === 5, "above a lowered sibling maximum (20 of 15), adding 5 changes nothing, 5 unapplied");
+    r = vitals.adjust({ field: "currentPoints", by: -3 });
+    check(r.after === 17 && vitals.currentPoints() === 17 && r.applied === -3 && r.unapplied === 0, "…and subtracting 3 takes 3, not more (17)");
     r = vitals.adjust({ field: "currentPoints", by: 0 });
-    check(r.after === 15 && vitals.currentPoints() === 15, "a lowered sibling maximum clamps the next change (20 by 0 is 15)");
+    check(r.after === 17 && r.unapplied === 0, "…and 0 changes nothing");
     r = vitals.adjust({ field: "cappedPoints", by: 10 });
     check(r.after === 8, "a declared maximum lower than the sibling's wins (5 by +10 is 8)");
     r = vitals.adjust({ field: "drift", by: -50 });
     check(r.after === -50 && r.unapplied === 0, "an unbounded field takes any change");
+}
+
+function checkOddLimits () {
+    console.log("\nFixed value lists, a sibling maximum of 0, stored values outside the limits, fractions");
+    const vitals = SvGlobals.get("TestAdjVitals").clone();
+    vitals.setPicked(4);
+    let r = vitals.adjust({ field: "picked", by: 1 });
+    check(vitals.picked() === 4 && r.after === 4 && r.unapplied === 1, "a field taking only 0 to 4 stops at 4, and is not reset");
+    r = vitals.adjust({ field: "picked", by: -9 });
+    check(vitals.picked() === 0 && r.applied === -4 && r.unapplied === -5, "…and at 0");
+    check(String(refusalOf(() => vitals.adjust({ field: "picked", by: 1.5 }))).includes("takes only 0, 1, 2, 3, 4"), "…and a value between is refused, naming the values");
+    check(vitals.picked() === 0, "…with nothing written");
+    r = vitals.adjust({ field: "suggested", by: 7 });
+    check(vitals.suggested() === 7 && r.unapplied === 0, "permissive valid values are no limit");
+
+    vitals.setMaxPoints(0);
+    r = vitals.adjust({ field: "usesOfAny", by: 3 });
+    check(vitals.usesOfAny() === 3 && r.unapplied === 0, "a sibling maximum of 0 that means unlimited is no limit");
+    vitals.setCurrentPoints(0);
+    r = vitals.adjust({ field: "currentPoints", by: 3 });
+    check(vitals.currentPoints() === 0 && r.unapplied === 3, "…and otherwise 0 is the maximum");
+
+    vitals.setCurrentPoints(-5); // the setter keeps it, as it keeps a value stored before the limit
+    r = vitals.adjust({ field: "currentPoints", by: -1 });
+    check(vitals.currentPoints() === -5 && r.applied === 0 && r.unapplied === -1, "below the minimum, subtracting changes nothing");
+    vitals.setMaxPoints(20);
+    r = vitals.adjust({ field: "currentPoints", by: 2 });
+    check(vitals.currentPoints() === 0 && r.unapplied === 0, "…and adding lands inside the declared range");
+
+    vitals.setDrift(10);
+    r = vitals.adjust({ field: "drift", by: -0.1 });
+    check(vitals.drift() === 9.9 && r.applied === -0.1 && r.unapplied === 0 && r.facts.length === 1, "a fraction reports no false remainder (" + r.did + ")");
 }
 
 function checkPathsAndRefusals () {
@@ -146,7 +193,7 @@ function checkPathsAndRefusals () {
     const body = SvGlobals.get("TestAdjBody").clone();
     const r = body.adjust({ field: "vitals/currentPoints", by: -4 });
     check(body.vitals().currentPoints() === 6 && r.after === 6, "a path from the outer group reaches the inner field");
-    check(String(refusalOf(() => body.adjust({ field: "vitals/nope", by: 1 }))).includes("its number fields: maxPoints, currentPoints, cappedPoints, drift"), "an unknown field is refused, listing the number fields");
+    check(String(refusalOf(() => body.adjust({ field: "vitals/nope", by: 1 }))).includes("its number fields: maxPoints, currentPoints, cappedPoints, drift, picked, suggested, usesOfAny"), "an unknown field is refused, listing the number fields");
     check(String(refusalOf(() => body.adjust({ field: "vitals/label", by: 1 }))).includes("'label' is not a number field"), "a string field is refused");
     check(String(refusalOf(() => body.adjust({ field: "vitals/secret", by: 1 }))).includes("'secret' is not a number field"), "a number outside the JSON schema is refused");
     check(refusalOf(() => body.adjust({ field: "nowhere/currentPoints", by: 1 })) !== null, "a path that leads nowhere is refused");
@@ -181,6 +228,7 @@ async function main () {
     await boot();
     defineClasses();
     checkChanges();
+    checkOddLimits();
     checkPathsAndRefusals();
     checkDispatcher();
 }

@@ -17,8 +17,11 @@
  *         applied: -5, unapplied: -2, facts: [ … ] }
  *
  * It knows no rules, only arithmetic and the limits a slot declares
- * (minimum, maximum, and a maximum taken from a sibling slot,
- * Slot.setMaximumSlotName). What a change means, in what order changes
+ * (minimum, maximum, a fixed list of valid values, and a maximum taken from
+ * a sibling slot, Slot.setMaximumSlotName). A value already past a limit is
+ * never moved against the sign of `by`: a current amount left above its
+ * lowered maximum goes down by what is subtracted, and adding to it changes
+ * nothing. What a change means, in what order changes
  * apply and what follows from the part a limit refused belongs to the
  * caller, which for an AI is its prompt.
  *
@@ -57,6 +60,7 @@
         const change = owner.numberFieldChange(segments[segments.length - 1], args.by);
         if (change.after !== change.before) {
             this.applyJsonPatches([{ op: "replace", path: "/" + segments.join("/"), value: change.after }]);
+            owner.assertNumberFieldHolds(change);
         }
         return owner.adjustResult(change);
     }
@@ -96,8 +100,51 @@
         const slot = this.numberFieldSlotNamed(slotName);
         const before = slot.onInstanceGetValue(this);
         const bounds = slot.numberBoundsOn(this);
-        const after = Math.min(bounds.max, Math.max(bounds.min, before + by));
+        const after = this.numberAdjustedWithin(before, by, bounds, slot.declaredNumberBounds());
+        this.assertNumberFieldAccepts(slot, after);
         return { field: slotName, before: before, after: after, by: by, bounds: bounds };
+    }
+
+    /**
+     * @description before + by, stopped at the bounds without ever moving
+     * against the sign of `by`. A stored value outside the DECLARED range
+     * (saved before the limit was) that moves toward it lands inside it,
+     * since a value outside it cannot be written.
+     * @param {Number} before
+     * @param {Number} by
+     * @param {Object} bounds - { min, max } for this instance.
+     * @param {Object} declared - { min, max } every instance shares.
+     * @returns {Number}
+     * @category Object Messages
+     */
+    numberAdjustedWithin (before, by, bounds, declared) {
+        const sum = Number((before + by).toPrecision(14)); // 0.1 + 0.2 is 0.3
+        if (by > 0) {
+            return Math.max(before, declared.min, Math.min(bounds.max, sum));
+        }
+        if (by < 0) {
+            return Math.min(before, declared.max, Math.max(bounds.min, sum));
+        }
+        return before;
+    }
+
+    assertNumberFieldAccepts (slot, n) {
+        const values = slot.enforcedNumberValues();
+        if (values && n !== slot.onInstanceGetValue(this) && !values.includes(n)) {
+            throw new Error("'" + slot.name() + "' cannot be " + n + "; it takes only " + values.unique().join(", "));
+        }
+    }
+
+    /**
+     * @description Refuses to report a change the field did not keep.
+     * @param {Object} change - From numberFieldChange, already written.
+     * @category Object Messages
+     */
+    assertNumberFieldHolds (change) {
+        const held = this.getSlot(change.field).onInstanceGetValue(this);
+        if (held !== change.after) {
+            throw new Error("'" + change.field + "' did not keep " + change.after + "; it is now " + held);
+        }
     }
 
     numberFieldSlotNamed (slotName) {
@@ -119,13 +166,27 @@
      * @category Object Messages
      */
     adjustResult (change) {
-        const applied = change.after - change.before;
-        const unapplied = change.by - applied;
+        const applied = Number((change.after - change.before).toPrecision(14));
+        const unapplied = this.unappliedPartOf(change, applied);
         return {
             did: change.field + " " + change.before + " → " + change.after + " (by " + change.by + (unapplied === 0 ? "" : "; " + applied + " applied") + ")",
             before: change.before, after: change.after, applied: applied, unapplied: unapplied,
             facts: this.adjustFacts(change, unapplied)
         };
+    }
+
+    /**
+     * @description The part of a change a limit refused: 0, or a number with
+     * the sign of `by`.
+     * @param {Object} change
+     * @param {Number} applied
+     * @returns {Number}
+     * @category Object Messages
+     */
+    unappliedPartOf (change, applied) {
+        const rest = Number((change.by - applied).toPrecision(14));
+        const isRounding = Math.abs(rest) < 1e-9;
+        return isRounding || Math.sign(rest) !== Math.sign(change.by) ? 0 : rest;
     }
 
     adjustFacts (change, unapplied) {
