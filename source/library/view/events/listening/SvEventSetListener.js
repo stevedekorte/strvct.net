@@ -159,10 +159,7 @@
         if (this.isListening()) {
             console.warn(this.svType() + " resyncing while listening");
             this.stop();
-            this.syncToListeners();
             this.start();
-        } else {
-            this.syncToListeners();
         }
         return this;
     }
@@ -175,9 +172,7 @@
      * @category Listeners
      */
     newListener () {
-        const listener = SvEventListener.clone();
-        this.syncToListener(listener);
-        return listener;
+        return SvEventListener.clone();
     }
 
     /**

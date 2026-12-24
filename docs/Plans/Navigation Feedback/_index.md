@@ -131,6 +131,31 @@ What it does not do: time arrow keys or navigation from code, or subtract time s
 
 **What to collect in the app:** with a real account, two taps each on the account, a character, a long section of a character, a campaign, a location, and a session with a long chat; once on a desktop and once on a phone. Save the text from `report()` for each.
 
+## Long columns
+
+**Profiled 2026-12-23** in a small test app, headless Chromium on a Mac: a column of 300 plain tiles, nothing to load. This is not the app, and a phone will be slower. Times are from the tap to the end of its turn, the median of 12 visits, with old and new code alternated twice; the rounds agreed within 4 ms.
+
+| | Time |
+| --- | --- |
+| As it was | 230 ms |
+| Listeners copy their settings once, when they start (built) | 185 ms |
+| And each class remembers which slots need setting up (tried, not kept) | 139 ms |
+
+**The time is spent creating tiles, not laying them out.** Style and layout together were about 3 ms a visit. Creating a tile costs about three quarters of a millisecond, and all of a column's tiles are created before the first paint, on every visit: leaving a column discards its views.
+
+Within a tile, the large parts are its event listeners (about 27 active ones each), its three text views, and going through every declared slot of every object to find the few that need work.
+
+**Memory is not a problem.** After 20 visits the heap had grown by under 2 MB and the browser's listener count had not changed, so discarded tiles are freed. `SvEventListener.listenCount` keeps rising only because discarded listeners are never stopped.
+
+### Choices
+
+1. **Listeners copy once.** `SvEventSetListener` handed its target, delegate and capture setting to each of its listeners on every change, then again on starting. Now only on starting. Small and safe.
+2. **Remember which slots need setting up**, per class, in `ProtoClass.initializeSlots()` and `finalInitSlots()`. This speeds up creating *every* object, not only tiles. But a slot's settings can change after its class is defined (a category adds a slot, an override changes one), so the remembered list must be dropped when that happens. It needs its own change and tests.
+3. **Create the visible tiles first**, and the rest over the next frames. The only choice whose first paint does not grow with the column. It is also the largest: scrolling to a tile, selecting it and the keyboard all assume every tile exists.
+4. **Keep a column's views when leaving it.** Helps revisits only, and costs memory.
+
+**Recommendation:** 1 now, 2 next, and 3 only if measurements in the app show long columns are what people wait for.
+
 ## Picking this up cold
 
 Notes for a session that starts here with no memory of the discussion.
