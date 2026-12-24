@@ -1,0 +1,11 @@
+- navigation "Breadcrumb": Fixture › Empty
+- navigation:
+  - region "Fixture":
+    - list "Fixture":
+      - link "Folder"
+      - link "Empty"
+      - link "Fields"
+  - navigation:
+    - region "Empty":
+      - list "Empty"
+      - text: add item

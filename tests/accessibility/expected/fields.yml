@@ -1,0 +1,16 @@
+- navigation "Breadcrumb": Fixture › Fields
+- navigation:
+  - region "Fixture":
+    - list "Fixture":
+      - link "Folder"
+      - link "Empty"
+      - link "Fields"
+  - navigation:
+    - region "Fields":
+      - list "Fields":
+        - group "fullName": fullName Ada
+        - group "age": age 36
+        - checkbox "isMember" [checked]
+        - listbox "color": color red
+        - group "isLocked": isLocked fixed
+        - button "Greet"

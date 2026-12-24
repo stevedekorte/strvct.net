@@ -54,6 +54,9 @@ npm test                       # or: just test
 node tests/headless/TestCategorySlots.js   # one test directly (index must be current); it uses the
                                            # shared data/leveldb/ unless SV_LEVELDB_DIR=$(mktemp -d)/
 
+# Accessibility checks, in headless Chromium (run after changing a view's role, label or ARIA state)
+npm run test:accessibility     # once first: npm install && npx playwright install chromium
+
 # Lint (eslint.config.js; see Coding Style)
 npx eslint source tests
 

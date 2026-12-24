@@ -1,0 +1,17 @@
+- navigation "Breadcrumb": Fixture › Folder › Two
+- navigation:
+  - region "Fixture":
+    - list "Fixture":
+      - link "Folder"
+      - link "Empty"
+      - link "Fields"
+  - navigation:
+    - region "Folder":
+      - list "Folder":
+        - link "One": One about One
+        - link "Two": Two about Two
+        - link "Three": Three about Three
+    - navigation:
+      - region "Two":
+        - list "Two"
+        - text: add item

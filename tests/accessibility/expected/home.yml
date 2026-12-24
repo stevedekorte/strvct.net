@@ -1,0 +1,7 @@
+- navigation "Breadcrumb": Fixture
+- navigation:
+  - region "Fixture":
+    - list "Fixture":
+      - link "Folder"
+      - link "Empty"
+      - link "Fields"
