@@ -107,16 +107,6 @@
         }
 
         /**
-         * @member {boolean} nodeTilesStartAtBottom
-         * @category Layout
-         */
-        {
-            const slot = this.newSlot("nodeTilesStartAtBottom", false);
-            slot.setDuplicateOp("copyValue");
-            slot.setSlotType("Boolean");
-        }
-
-        /**
          * @member {boolean} nodeNavBorderHint
          * @category View
          */
@@ -394,6 +384,52 @@
      */
     nodeShowsScrollbar () {
         return false;
+    }
+
+    /**
+     * @description Whether a stick-to-bottom scroll of this node's subviews
+     * (a chat) follows them as they grow, or holds still and lets the reader
+     * scroll. A method, like nodeShowsScrollbar; a chat whose replies are
+     * narrated says yes.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    subviewsScrollFollowsGrowth () {
+        return false;
+    }
+
+    /**
+     * @description Whether something in this node's subviews is being
+     * revealed right now (a chat's reply shown as it is spoken). A tap on
+     * content holds a following view until the next reveal starts.
+     * @returns {Boolean}
+     * @category Layout
+     */
+    subviewsScrollIsRevealing () {
+        return false;
+    }
+
+    /**
+     * @description A number that changes when a reply in this node's
+     * subviews finishes or is shown whole (a chat's response completing, or
+     * its disclosure ending): a tap's hold on a following view ends then.
+     * @returns {Number}
+     * @category Layout
+     */
+    subviewsScrollReplyMark () {
+        return 0;
+    }
+
+    /**
+     * @description The subnode that shows aSubnode in the views: itself,
+     * unless the node replaced it with another (a chat swaps a guest's local
+     * copy of a message for the host's).
+     * @param {SvNode} aSubnode
+     * @returns {SvNode}
+     * @category Layout
+     */
+    subnodeShowing (aSubnode) {
+        return aSubnode;
     }
 
     /**

@@ -285,6 +285,28 @@
             return activeObj;
         }
 
+        return this.meteredLoad(() => this.loadObjectForPid(puuid));
+    }
+
+    /**
+     * @description Runs work that materializes stored objects, inside the load
+     * meter if one is set (SvObjectPool.setLoadMeter). A meter is any object
+     * with measureLoad(fn), which must call fn and return its result; without
+     * one the work just runs.
+     * @param {Function} fn
+     * @returns {*} fn's result
+     */
+    meteredLoad (fn) {
+        const meter = SvObjectPool.loadMeter();
+        return meter ? meter.measureLoad(fn) : fn();
+    }
+
+    /**
+     * @description materialize the object for a pid that has no active object
+     * @param {String} puuid
+     * @returns {Object}
+     */
+    loadObjectForPid (puuid) { // PRIVATE
         // schedule didInitLoadingPids to occur at end of event loop
 
         if (!this.isFinalizing() && this.loadingPids().count() === 0) {
@@ -316,6 +338,10 @@
      * @returns {void}
      */
     didInitLoadingPids () {
+        this.meteredLoad(() => this.finalizeLoadingPids());
+    }
+
+    finalizeLoadingPids () { // PRIVATE
         assert(!this.isFinalizing()); // sanity check
         this.setIsFinalizing(true);
         while (!this.loadingPids().isEmpty()) { // while there are still loading pids

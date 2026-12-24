@@ -11,8 +11,8 @@
  * extends below the viewport: a full-width gradient that dissolves the
  * content into the page background (via --sv-surface, so it follows the theme)
  * with a centered italic link — "Continue to the latest ⌄" — that
- * smooth-scrolls to the bottom. Both fade in/out together, driven by the
- * owning SvScrollView through showButton()/hideButton().
+ * continues to the bottom. Both fade in/out together, driven by the owning
+ * SvScrollView (its chat scroller decides) through showButton()/hideButton().
  *
  * Themeable via:
  *     --sv-surface          gradient dissolve color (page background)
@@ -140,11 +140,11 @@
      * @category Visibility
      */
     isButtonVisible () {
-        return this.opacity() !== 0;
+        return Number(this.opacity()) !== 0; // opacity() is the style's string ("0")
     }
 
     /**
-     * @description Handles tap complete — scrolls parent SvScrollView to bottom.
+     * @description Handles tap complete — continues the scroll view to the latest.
      * @param {Object} aGesture - The gesture object.
      * @returns {Boolean} False to prevent default behavior.
      * @category Event Handling
@@ -152,7 +152,7 @@
     onTapComplete (aGesture) {
         const sv = this.scrollView();
         if (sv) {
-            sv.scrollToBottomSmooth();
+            sv.continueToLatest();
         }
         return false;
     }

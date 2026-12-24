@@ -31,7 +31,7 @@ The tests are `TestToolCallPipeline` (56 checks) in strvct, and the app's object
 
 ### 2. Navigation Feedback: measure first
 
-[Navigation Feedback](../Navigation%20Feedback/): a tap paints nothing until the next column is built, so a slow column looks like a dropped tap. The design is written; what is missing is a measurement of where the time goes, and the plan says the simplest fix is ruled out by deep navigation being synchronous. Measure the slow taps in the app first, then choose the fix. Every strvct app meets this.
+[Navigation Feedback](../Navigation%20Feedback/): a tap paints nothing until the next column is built, so a slow column looks like a dropped tap. The design is written; what is missing is a measurement of where the time goes, and the plan says the simplest fix is ruled out by deep navigation being synchronous. Measure the slow taps in the app first, then choose the fix. Every strvct app meets this. **The tool is built (2026-12-23):** load with `?navtiming=1` and tap; see [Measuring it](../Navigation%20Feedback/#measuring-it). The measurements in the app are next.
 
 ### 3. A VoiceOver listen (Steve)
 
@@ -104,7 +104,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [Calendar Views](../Calendar%20Views/) | Done | All six steps built 2026-12-10 to 12-12: grids of options, the day and weekday of the month, a full date, and the calendar protocol. The app's scheduler (Dean) is the first user. |
 | [Records Server](../Records%20Server/) | Steps 1 to 6 built 2026-12-13 | In undreamedof.ai's production by 2026-12-15: its records go through the shared core. Next: a Spanner notifier, if several servers need watch. |
 | [AI Services](../../Services/AI%20Services/) (tools and object messages) | Built 2026-12-14 to 12-15 | No plan page; see [above](#ai-tools-and-object-messages-done-2026-12-15). Ordinary tools got required parameters on 12-15. |
-| [Navigation Feedback](../Navigation%20Feedback/) | Design only | Next step 2 above: measure the latency first. |
+| [Navigation Feedback](../Navigation%20Feedback/) | Measuring tool built | Next step 2 above: measure the app with `?navtiming=1`, then choose the fix. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
 | [Boot Loading View](../Boot%20Loading%20View/) | Shipped | In production; its deferred items stay deferred. |
