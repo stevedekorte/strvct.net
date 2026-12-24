@@ -8,6 +8,8 @@
     "SvSelectionBoundary.js",
     "SvAppBadge.js",
     "SvStyleSheet.js",
-    "SvThrashDetector.js"
+    "SvThrashDetector.js",
+    "SvTapTiming.js",
+    "SvNavigationTimer.js"
 ]
 

@@ -72,6 +72,22 @@
      * @returns {SvEnumerableWeakSet}
      */
     /**
+     * @static
+     * @description The object that measures materialization in every pool, or
+     * null (the default). It has measureLoad(fn), which calls fn and returns
+     * its result. See meteredLoad().
+     * @returns {Object|null}
+     */
+    static loadMeter () {
+        return SvObjectPool._loadMeter ? SvObjectPool._loadMeter : null; // one for all pool classes
+    }
+
+    static setLoadMeter (aMeter) {
+        SvObjectPool._loadMeter = aMeter;
+        return this;
+    }
+
+    /**
      * @description The pool an object is active in, or undefined. Objects belong
      * to one pool; the registry is filled when a pool adds an active object.
      * @param {Object} anObject

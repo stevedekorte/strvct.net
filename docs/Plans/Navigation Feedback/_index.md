@@ -1,10 +1,10 @@
 ---
 subtitle: Show the selection immediately, then the loading state, then the content — a tap currently paints nothing until the next column has fully materialized
-completion: 0
+completion: 10
 ---
 # Navigation Feedback
 
-> Status (2026-08-07): **design only, nothing built.** The mechanism is confirmed in code; the *cause of the latency* is not yet measured, and one constraint (deep navigation is a synchronous recursive walk) rules out the simplest version of the fix.
+> Status (2026-12-23): **the measuring tool is built ([below](#measuring-it)); the app has not been measured, and no fix is built.** The mechanism is confirmed in code; the *cause of the latency* is not yet measured, and one constraint (deep navigation is a synchronous recursive walk) rules out the simplest version of the fix.
 
 Tapping a tile produces no visible response until the next column is fully built. If that takes a moment, the app looks frozen and the tap looks dropped, so the natural reaction is to tap again. Some delay is unavoidable when the next node genuinely has to load — the defect is the *absence of acknowledgement*, not the wait.
 
@@ -105,11 +105,37 @@ Largely how the view layer already behaves, **provided** the placeholder is a re
 
 Before any of it: instrument navigation latency and re-measure with no inspector attached. Wanted per navigation — time to selection paint, time to content paint, and whether the materialization was local or a cloud read. That says whether stage 1 alone is sufficient, whether the 150 ms skeleton threshold is ever reached, and gives a before/after number rather than an impression.
 
+## Measuring it
+
+Built 2026-12-23: `SvNavigationTimer`. Load the app with `?navtiming=1` anywhere in the url (after the hash is fine) and tap around. Each tap on a tile logs one line. Then, in the console:
+
+```javascript
+copy(SvNavigationTimer.shared().report())   // a table in the console; tab-separated text on the clipboard
+SvNavigationTimer.shared().reset()          // forget what was measured
+```
+
+`tapToPaint` is what the user waits with nothing on screen. Four parts add up to it:
+
+| Column | From → to | A large number means |
+| --- | --- | --- |
+| `busy` | the browser got the event → our handler began | the page was already doing something else |
+| `handler` | → the tap handler returned | slow work in the tap itself: building the next column, `onTapOfNode()` |
+| `sync` | → the end-of-event sync finished | making and filling views, usually a column with many tiles |
+| `draw` | → the frame was drawn | the browser's own style, layout and paint on the main thread |
+
+`loading` (with `loads`) is the time spent materializing stored objects. It is part of `handler` and `sync`, not beside them. `tapToSettled` is when the columns last changed after the paint, so it shows content that came late, from the cloud for instance; `requests` counts every request the page began meanwhile, whoever made it. `first` is the first tap on that node since the page loaded.
+
+What it does not do: time arrow keys or navigation from code, or subtract time spent paused in a debugger. Measure without breakpoints.
+
+**Tried on a small test app** (2026-12-23, headless Chromium on a Mac, so the proportions matter and not the numbers): a column of 5 tiles painted about 27 ms after the tap. A column of 300 took about 250 ms, nearly all of it in `sync` and about the same on a second visit. So the views of a long column are a real cost with no loading at all, and they are made in the end-of-event sync, not inline in the handler as the walk-through above suggests. This does not change the trap or the constraint, and stage 1's yield would still come before both.
+
+**What to collect in the app:** with a real account, two taps each on the account, a character, a long section of a character, a campaign, a location, and a session with a long chat; once on a desktop and once on a phone. Save the text from `report()` for each.
+
 ## Picking this up cold
 
 Notes for a session that starts here with no memory of the discussion.
 
-**Nothing has been built.** No code changed for this plan. The only artifact is this page.
+**Only the measuring tool has been built** (`SvNavigationTimer`, `SvTapTiming`, and the pools' load meter). Nothing about navigation itself has changed.
 
 **Read these three places first, in this order** — they are the whole mechanism and it is not obvious from either end:
 
