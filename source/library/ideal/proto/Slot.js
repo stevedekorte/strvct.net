@@ -147,6 +147,83 @@ SvGlobals.globals().ideal.Slot = (class Slot extends Object {
         this.simpleNewSlot("shouldTranslate", true); // if false, skip translation for this slot's value and its option labels
     }
 
+    // --- setup version ---
+    //
+    // ProtoClass keeps, per class, the slots that need work when an instance is
+    // created. Those lists are good for one setup version. Anything that can put a
+    // slot on such a list, or take one off, must call noteSetupChanged().
+
+    /**
+     * @description Changes whenever a slot is added or a setting that affects instance setup changes.
+     * @returns {Number}
+     * @category Initialization
+     */
+    static setupVersion () {
+        return this._setupVersion || 0;
+    }
+
+    /**
+     * @description Makes every class work out again which of its slots need setup.
+     * @returns {Class}
+     * @category Initialization
+     */
+    static noteSetupChanged () {
+        this._setupVersion = this.setupVersion() + 1;
+        return this;
+    }
+
+    /**
+     * @description Whether onInstanceInitSlot() has anything to do for this slot.
+     * @returns {Boolean}
+     * @category Initialization
+     */
+    needsInstanceInit () {
+        return !!this._initProto;
+    }
+
+    /**
+     * @description Whether onInstanceFinalInitSlot() has anything to do for this slot.
+     * A slot with no type counts, so that its assertion still fires.
+     * @returns {Boolean}
+     * @category Initialization
+     */
+    needsInstanceFinalInit () {
+        return !!(this._finalInitProto || this.isSubnode() || this.isSubnodeField() || this.slotType() === null);
+    }
+
+    /**
+     * @param {Class|null} aProto - cloned into the slot when an instance is initialized
+     * @returns {Slot}
+     * @category Initialization
+     */
+    setInitProto (aProto) {
+        this._initProto = aProto;
+        ideal.Slot.noteSetupChanged();
+        return this;
+    }
+
+    /**
+     * @param {Boolean} aBool - whether the slot's value is also a subnode
+     * @returns {Slot}
+     * @category Initialization
+     */
+    setIsSubnode (aBool) {
+        this._isSubnode = aBool;
+        ideal.Slot.noteSetupChanged();
+        return this;
+    }
+
+    /**
+     * @param {Boolean} aBool - whether the slot is shown as a field
+     * @returns {Slot}
+     * @category Initialization
+     */
+    setIsSubnodeField (aBool) {
+        this._isSubnodeField = aBool;
+        ideal.Slot.noteSetupChanged();
+        return this;
+    }
+
     setSlotType (s) {
         assert(Type.isString(s), "Slot.setSlotType called with non-string: " + s);
         this.setSlotTypeDict({
@@ -393,6 +470,7 @@ SvGlobals.globals().ideal.Slot = (class Slot extends Object {
      */
     setFinalInitProto (aProto) {
         this._finalInitProto = aProto;
+        ideal.Slot.noteSetupChanged();
         if (aProto) {
             this.setOwnsValue(true); // if we instantiate the object for the slot, we assume we own it
             // note: this also causes setOwnerNode() to be set all values set on the slot -
@@ -1000,6 +1078,7 @@ SvGlobals.globals().ideal.Slot = (class Slot extends Object {
             this[setterName].call(this, v)
             */
         });
+        ideal.Slot.noteSetupChanged(); // the copy writes the private values directly
         return this;
     }
 
