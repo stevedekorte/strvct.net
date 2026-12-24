@@ -106,6 +106,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [AI Services](../../Services/AI%20Services/) (tools and object messages) | Built 2026-12-14 to 12-15 | No plan page; see [above](#ai-tools-and-object-messages-done-2026-12-15). Ordinary tools got required parameters on 12-15. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Measuring tool built | Next step 2 above: measure the app with `?navtiming=1`, then choose the fix. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
+| [Undo & Redo](../Undo%20%26%20Redo/) | Design proposed | Written 2026-12-23, with open questions. Starts with a spike: can a deleted subtree be put back, stored and synced? |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
 | [Boot Loading View](../Boot%20Loading%20View/) | Shipped | In production; its deferred items stay deferred. |
 | [Summary Format](../Summary%20Format/) | Phase 1 shipped | Template rendering (2026-08-06); the structured editor is not started. |
@@ -166,6 +167,5 @@ Contacts can run as early as step 2, as a gap-finder; what it finds comes back t
 
 - **The [First Principles](../../First%20Principles/) essay** is on hold (2026-11-23) until after the Thanksgiving break, or when Steve has time. He edits it by hand first, then asks for help.
 
-- **Undo / redo** has no other home. Write it as its own plan when wanted, built on slot-change notifications and `pool.transaction()`.
 - **Schema migration.** Class renames are handled (`classNameConversionMap()`); slot type changes and custom migrations aren't. Write a plan when a real type change needs it, taking in the migration item from Emergent Capabilities.
 - **Choosing lazy slots by default** (from [Lazy Slots](../Lazy%20Slots/#what-remains)): whether windowed or pool-backed collections should be lazy without being asked.
