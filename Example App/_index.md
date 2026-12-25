@@ -26,6 +26,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Name");
         }
         {
@@ -34,6 +35,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Email");
         }
         {
@@ -42,6 +44,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Phone");
         }
         {
@@ -50,6 +53,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Notes");
         }
     }
@@ -77,6 +81,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
 That's the entire Contact class. The framework reads the slot annotations and generates:
 - An editable tile in the contacts list (showing `title()` and `subtitle()`)
 - When you select it, a column of labeled, editable fields, one per slot marked `setIsSubnodeField(true)`. The fields are views of the slots, not stored children, which is why the class stores its slots and not its subnodes
+- Views that follow the data: with `setSyncsToView(true)`, a change made from code, such as an import, a sync, or an AI agent's edit, shows on screen as soon as it happens, just as typing does
 - Automatic persistence to IndexedDB whenever any field changes
 - Change notifications that keep the tile in sync with the field values
 
