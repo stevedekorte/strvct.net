@@ -2,7 +2,7 @@
 
 > Write the domain model. Get the application.
 
-Site build: STRVCT · 2026-12-24 · 3e449953
+Site build: STRVCT · 2026-12-24 · 4c512fa6
 
 ## Documentation
 
@@ -75,6 +75,7 @@ Site build: STRVCT · 2026-12-24 · 3e449953
 - [Table Arrangement](/docs/Plans/Table%20Arrangement/): Show a collection as a table — one row per subnode, one column per chosen field — by aligning the tiles the framework already draws. A hint names the role; the cells stay field tiles, so editing, theme and accessibility carry over. First use is a character's inventory.
 - [Tile Container Views](/docs/Plans/Tile%20Container%20Views/)
 - [Tile Views](/docs/Plans/Tile%20Views/)
+- [Undo & Redo](/docs/Plans/Undo%20%26%20Redo/): One undo stack per document, where a step is everything one user action changed. Transactions already record what a step needs; undoing makes a new edit rather than rewinding history.
 - [Programming Idioms](/docs/Programming%20Idioms/): Recurring patterns and conventions for writing STRVCT code.
 - [Async Patterns](/docs/Programming%20Idioms/Async%20Patterns/): Promise extensions, serial and parallel async array iteration, and error context rethrowing with Error.rethrow().
 - [Categories](/docs/Programming%20Idioms/Categories/): Extending existing classes by adding methods from separate files without subclassing.
