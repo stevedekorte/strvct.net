@@ -2,7 +2,7 @@
 
 > Write the domain model. Get the application.
 
-Site build: STRVCT · 2026-12-24 · 55e3e16f
+Site build: STRVCT · 2026-12-24 · 0228a86e
 
 ## Documentation
 
