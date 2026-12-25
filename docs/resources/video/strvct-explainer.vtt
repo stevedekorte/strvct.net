@@ -38,12 +38,38 @@ Want a different layout?
 Change a hint on the model,
 not a screen.
 
-00:32.220 --> 00:34.300
+00:32.320 --> 00:34.000
+And it fits the space it has.
+
+00:34.050 --> 00:37.600
+On a phone, the columns become
+one screen at a time.
+
+00:38.310 --> 00:41.700
+Screen reader labels and translations
+come from the model too.
+
+00:42.260 --> 00:44.350
 The same model can sync to the cloud,
 
-00:34.380 --> 00:37.400
+00:44.420 --> 00:47.500
 exchange JSON, and be edited by AI.
 
-00:37.930 --> 00:42.000
+00:48.070 --> 00:51.300
+Ask an agent for a change,
+and it appears in the app.
+
+00:52.010 --> 00:53.750
+It already runs a real product:
+
+00:53.800 --> 00:57.200
+undreamedof.ai,
+a tabletop role-playing game.
+
+00:57.900 --> 01:01.000
+It's open source, and the interface
+needs no build step.
+
+01:01.620 --> 01:05.800
 STRVCT. Write the domain model.
 Get the application.
