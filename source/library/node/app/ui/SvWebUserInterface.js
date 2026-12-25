@@ -59,6 +59,7 @@
 
     async setup () {
         this.setupLifecycleListeners();
+        await SvIconResources.shared().setupSubnodes(); // the framework's own views draw with these (checkboxes, close buttons)
         this.setupBrowser();
         return this;
     }

@@ -15,6 +15,8 @@
  *     offered again) and resolves false when the browser call throws (its
  *     callers used to wait forever); posting asks unprompted only once, and
  *     sees permission granted later.
+ *   SvIconResources (SvResourceGroup.setupSubnodes)
+ *     the app and the web interface both ask for it; the icons are made once.
  *
  * Usage (from the strvct root):
  *   node tests/headless/TestSharedPromiseAdopters.js
@@ -115,10 +117,23 @@ async function testNotifications () {
     }
 }
 
+async function testIconResources () {
+    console.log("SvIconResources");
+    const icons = SvGlobals.get("SvIconResources").shared();
+    await Promise.all([icons.setupSubnodes(), icons.setupSubnodes()]); // the app's resources and the user interface
+    const count = icons.subnodes().length;
+    await icons.setupSubnodes();
+    check(count > 0 && icons.subnodes().length === count, "asking more than once adds each icon once");
+    check(icons.iconNames().length === new Set(icons.resourcePaths()).size, "…one per file");
+    const checkbox = icons.firstSubnodeWithTitle("outer-checkbox");
+    check(checkbox && checkbox.svgString().includes("<svg"), "the checkbox's icon is loaded");
+}
+
 async function main () {
     await boot();
     await testBlob();
     await testNotifications();
+    await testIconResources();
     console.log("\n" + pass + " passed, " + fail + " failed");
     process.exit(fail > 0 ? 1 : 0);
 }
