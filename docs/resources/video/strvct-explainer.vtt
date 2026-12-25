@@ -1,0 +1,49 @@
+WEBVTT
+
+00:00.500 --> 00:04.850
+In most apps, adding one property
+means changing a dozen places.
+
+00:05.330 --> 00:07.900
+In STRVCT, you write only the model.
+
+00:07.950 --> 00:10.350
+Each property is described once.
+
+00:10.830 --> 00:14.000
+These four small classes
+are a whole contacts app.
+
+00:14.100 --> 00:17.800
+The interface comes from the live objects,
+with no view code.
+
+00:18.250 --> 00:20.350
+Edit a field, and the list follows.
+
+00:20.450 --> 00:22.500
+Reload, and it's still there.
+
+00:22.900 --> 00:25.450
+Everything is saved on your device,
+automatically.
+
+00:25.550 --> 00:27.400
+There's no storage code to write.
+
+00:27.870 --> 00:29.200
+Want a different layout?
+
+00:29.250 --> 00:31.600
+Change a hint on the model,
+not a screen.
+
+00:32.220 --> 00:34.300
+The same model can sync to the cloud,
+
+00:34.380 --> 00:37.400
+exchange JSON, and be edited by AI.
+
+00:37.930 --> 00:42.000
+STRVCT. Write the domain model.
+Get the application.
