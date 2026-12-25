@@ -55,6 +55,14 @@
             slot.setSlotType("SvTouchListener");
         }
         /**
+         * @member {Object} lastTouch - when and where a finger last came down or lifted: { time, x, y }.
+         * @category Event Tracking
+         */
+        {
+            const slot = this.newSlot("lastTouch", null);
+            slot.setSlotType("Object");
+        }
+        /**
          * @member {Boolean} isSupported - Indicates if touch is supported.
          * @category SvDevice Capability
          */
@@ -149,6 +157,52 @@
     }
 
     /**
+     * @description Notes a touch before any view hears of it.
+     * @param {TouchEvent} event - The touch start event.
+     * @returns {Boolean} Always returns true.
+     * @category Event Handling
+     */
+    onTouchStartCapture (event) {
+        this.noteTouch(event);
+        return true;
+    }
+
+    /**
+     * @description Remembers when and where a finger came down or lifted.
+     * @param {TouchEvent} event - The touch start or end event.
+     * @returns {SvTouchScreen} The SvTouchScreen instance.
+     * @category Event Tracking
+     */
+    noteTouch (event) {
+        const touch = event.changedTouches[0];
+        if (touch) {
+            this.setLastTouch({ time: event.timeStamp, x: touch.clientX, y: touch.clientY });
+        }
+        return this;
+    }
+
+    /**
+     * @description Whether a mouse event is one the browser sends after a touch,
+     * in the same place, for pages that only know the mouse. Whoever handled the
+     * touch should ignore it: the view there may be a new one by now.
+     * The time is generous, as a slow page may get the event late; a real mouse
+     * would have to be pressed where the finger just was.
+     * @param {MouseEvent} event - The mouse event.
+     * @returns {Boolean} True if it follows a touch.
+     * @category Event Tracking
+     */
+    isFollowUpMouseEvent (event) {
+        const touch = this.lastTouch();
+        if (!touch) {
+            return false;
+        }
+        const maxMilliseconds = 2500;
+        const maxPixels = 25; // browsers may move the event onto a nearby target
+        return event.timeStamp - touch.time < maxMilliseconds &&
+            Math.hypot(event.clientX - touch.x, event.clientY - touch.y) <= maxPixels;
+    }
+
+    /**
      * @description Handles the touch begin capture event.
      * @param {TouchEvent} event - The touch begin event.
      * @returns {Boolean} Always returns true.
@@ -204,6 +258,7 @@
      * @category Event Handling
      */
     onTouchEndCapture (event) {
+        this.noteTouch(event);
         this.setCurrentEvent(event);
         //this.handleLeave(event)
         return true;

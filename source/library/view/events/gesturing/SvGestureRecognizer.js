@@ -973,6 +973,9 @@
     }
 
     // --- mouse events ---
+    //
+    // A gesture listens for touches and for the mouse, so it ignores the mouse
+    // press and release a browser sends after a touch: it has had the touch.
 
     /**
      * @description Checks if the event should be emulated.
@@ -1010,7 +1013,9 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseDown (event) {
-
+        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+            return;
+        }
         this.emulateDownIfNeeded(event);
         this.setDownEvent(event);
         this.onDown(event);
@@ -1051,6 +1056,9 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseUp (event) {
+        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+            return;
+        }
         this.onUp(event);
     }
 
@@ -1080,6 +1088,9 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseDownCapture (event) {
+        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+            return;
+        }
         this.emulateDownIfNeeded(event);
         this.onDown(event);
     }
@@ -1100,6 +1111,9 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseUpCapture (event) {
+        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+            return;
+        }
         this.onUp(event);
     }
 

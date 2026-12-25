@@ -28,17 +28,13 @@
  */
 
 const fs = require("fs");
-const http = require("http");
-const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
 const { chromium } = require("playwright");
+const { openFixtureSite } = require("../browser/fixtureSite.js");
 const axePath = require.resolve("axe-core/axe.min.js");
 
-const strvctRoot = path.join(__dirname, "..", "..");
 const verbose = process.argv.includes("--verbose");
 const updates = process.argv.includes("--update");
-const contentTypes = { ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".css": "text/css", ".svg": "image/svg+xml" };
 
 /** Each state is reached by tapping these titles, in order, from a fresh load. */
 const states = [
@@ -49,31 +45,6 @@ const states = [
     { name: "fields", taps: ["Fields"] },
     { name: "options", taps: ["Fields", "color"] }
 ];
-
-/** A copy of the fixture beside a link to this checkout, so nothing is built into the repo. */
-function makeSite () {
-    const site = fs.mkdtempSync(path.join(os.tmpdir(), "sv-accessibility-"));
-    fs.cpSync(path.join(__dirname, "fixture"), site, { recursive: true });
-    fs.symlinkSync(strvctRoot, path.join(site, "strvct"), "dir");
-    const indexer = "strvct/source/boot/index-builder/ImportsIndexer.js";
-    const result = spawnSync(process.execPath, ["--preserve-symlinks", "--preserve-symlinks-main", indexer], { cwd: site, encoding: "utf8" });
-    if (result.status !== 0) {
-        throw new Error("could not build the fixture's index\n" + result.stdout + result.stderr);
-    }
-    return site;
-}
-
-function serve (site) {
-    const server = http.createServer((request, response) => {
-        const urlPath = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
-        const file = path.join(site, path.normalize(urlPath === "/" ? "/index.html" : urlPath));
-        fs.readFile(file, (error, data) => {
-            response.writeHead(error ? 404 : 200, { "content-type": contentTypes[path.extname(file)] || "application/octet-stream" });
-            response.end(error ? "" : data);
-        });
-    });
-    return new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server)));
-}
 
 /** Runs in the page: axe's violations, with each element's full id (axe shortens ids in its html). */
 async function axeViolations () {
@@ -169,12 +140,10 @@ function checkOutline (state, outline) {
 
 async function main () {
     const known = new Set(JSON.parse(fs.readFileSync(path.join(__dirname, "known-issues.json"), "utf8")));
-    const site = makeSite();
-    const server = await serve(site);
+    const site = await openFixtureSite();
     const browser = await chromium.launch();
     try {
-        const url = "http://127.0.0.1:" + server.address().port + "/";
-        const found = await Promise.all(states.map(state => inspect(browser, url, state)));
+        const found = await Promise.all(states.map(state => inspect(browser, site.url, state)));
         const outlinesMatch = states.map((state, i) => checkOutline(state, found[i].outline)).every(Boolean);
         const issues = found.map(each => issuesIn(each.violations));
         states.forEach((state, i) => report(state, issues[i], known));
@@ -189,8 +158,7 @@ async function main () {
         process.exitCode = outlinesMatch && added.length + fixed.length === 0 ? 0 : 1;
     } finally {
         await browser.close();
-        server.close();
-        fs.rmSync(site, { recursive: true, force: true });
+        site.close();
     }
 }
 
