@@ -1,5 +1,6 @@
 [
     "SvJsonPatchError.js",
     "SvJsonArrayNode_patches.js",
-    "SvJsonGroup_patches.js"
+    "SvJsonGroup_patches.js",
+    "SvJsonGroup_adjust.js"
 ]

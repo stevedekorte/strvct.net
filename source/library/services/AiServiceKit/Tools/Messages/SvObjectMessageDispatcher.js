@@ -309,33 +309,89 @@
 
     /**
      * @description One type's messages, a line each: name, description,
-     * args (an optional one marked "?") and return types.
+     * args (an optional one marked "?") and return types. Messages declared
+     * on one of omittedClasses are left out (they are listed once, in that
+     * class's own block: sharedMessageClasses).
      * @param {Function} aClass
+     * @param {Array<Function>} [omittedClasses]
      * @returns {String}
      * @category Prompt
      */
-    protocolOf (aClass) {
-        const lines = SvObjectMessageDispatcher.messageMethodNamesOf(aClass).map((name) => {
-            const method = SvObjectMessageDispatcher.methodOf(aClass, name);
-            const params = method.parameters();
-            const keys = Object.keys(params);
-            const args = keys.length ? "args: { " + keys.map(k => k + (method.isOptionalParameter(k) ? "?" : "") + " (" + params[k].type + "): " + params[k].description).join(", ") + " }" : "no args";
-            const returns = method.returnTypes() ? method.returnTypes().join("|") : "object";
-            return "- \"" + name + "\" — " + method.description() + " [" + args + "; returns " + returns + "]";
-        });
-        return "Targets of type \"" + aClass.svType() + "\":\n" + lines.join("\n");
+    protocolOf (aClass, omittedClasses = []) {
+        return "Targets of type \"" + aClass.svType() + "\":\n" + this.messageLinesOf(aClass, omittedClasses).join("\n");
+    }
+
+    messageLinesOf (aClass, omittedClasses = []) {
+        return SvObjectMessageDispatcher.messageMethodNamesOf(aClass)
+            .filter(name => !omittedClasses.includes(SvObjectMessageDispatcher.declaringClassOf(aClass, name)))
+            .map(name => this.messageLine(SvObjectMessageDispatcher.methodOf(aClass, name), name));
+    }
+
+    messageLine (method, name) {
+        const params = method.parameters();
+        const keys = Object.keys(params);
+        const args = keys.length ? "args: { " + keys.map(k => k + (method.isOptionalParameter(k) ? "?" : "") + " (" + params[k].type + "): " + params[k].description).join(", ") + " }" : "no args";
+        const returns = method.returnTypes() ? method.returnTypes().join("|") : "object";
+        return "- \"" + name + "\" — " + method.description() + " [" + args + "; returns " + returns + "]";
     }
 
     /**
-     * @description The exposed types' messages, for the prompt.
+     * @description The class whose prototype defines a method a class
+     * answers (a category's methods are its base class's).
+     * @param {Function} aClass
+     * @param {String} name
+     * @returns {Function|null}
+     * @category Prompt
+     */
+    static declaringClassOf (aClass, name) {
+        for (let proto = aClass.prototype; proto; proto = Object.getPrototypeOf(proto)) {
+            if (Object.hasOwn(proto, name)) {
+                return proto.constructor;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @description The classes, not exposed themselves, that declare a
+     * message two or more exposed types inherit (a framework base's generic
+     * message, such as SvJsonGroup's adjust). Each is listed once, in its
+     * own block, rather than repeated under every type.
+     * @returns {Array<Function>}
+     * @category Prompt
+     */
+    sharedMessageClasses () {
+        const exposed = this.exposedClasses();
+        const counts = new Map();
+        exposed.forEach(aClass => this.inheritedMessageClassesOf(aClass).forEach((d) => {
+            counts.set(d, (counts.get(d) || 0) + 1);
+        }));
+        return Array.from(counts.keys()).filter(d => counts.get(d) >= 2 && !exposed.includes(d));
+    }
+
+    inheritedMessageClassesOf (aClass) {
+        const names = SvObjectMessageDispatcher.messageMethodNamesOf(aClass);
+        return new Set(names.map(name => SvObjectMessageDispatcher.declaringClassOf(aClass, name)).filter(d => d !== aClass));
+    }
+
+    sharedProtocolOf (aClass) {
+        const kinds = this.exposedClasses().filter(c => c.isKindOf(aClass)).map(c => c.svType());
+        return "Targets of type \"" + aClass.svType() + "\" or any type that extends it (" + kinds.join(", ")
+            + ", and the objects inside them that are " + aClass.svType() + "s too):\n" + this.messageLinesOf(aClass).join("\n");
+    }
+
+    /**
+     * @description The exposed types' messages, for the prompt; a shared
+     * class's messages once, after them (sharedMessageClasses).
      * @returns {String}
      * @category Prompt
      */
     protocolsPrompt () {
-        return this.exposedClasses()
-            .filter(aClass => SvObjectMessageDispatcher.messageMethodNamesOf(aClass).length > 0)
-            .map(aClass => this.protocolOf(aClass))
-            .join("\n\n");
+        const shared = this.sharedMessageClasses();
+        const typeBlocks = this.exposedClasses()
+            .filter(aClass => this.messageLinesOf(aClass, shared).length > 0)
+            .map(aClass => this.protocolOf(aClass, shared));
+        return typeBlocks.concat(shared.map(aClass => this.sharedProtocolOf(aClass))).join("\n\n");
     }
 
 }.initThisClass());

@@ -173,6 +173,99 @@
         return this.getAnnotation("maxItems");
     }
 
+    // --- a number bounded by another slot ---
+
+    /**
+     * @description Names a sibling slot whose current value is this number's
+     * upper bound (a current amount kept at or below its maximum). Not a JSON
+     * Schema keyword: the bound depends on the instance, so asJsonSchema and
+     * the setter do not see it. Read through numberBoundsOn(), which a
+     * relative change (SvJsonGroup_adjust) clamps to.
+     * @param {String|undefined} slotName - undefined removes it.
+     * @returns {Slot}
+     * @category Constraints
+     */
+    setMaximumSlotName (slotName) {
+        if (slotName === undefined) {
+            this.annotations().delete("maximumSlotName");
+            return this;
+        }
+        return this.setAnnotation("maximumSlotName", slotName);
+    }
+
+    maximumSlotName () {
+        return this.getAnnotation("maximumSlotName");
+    }
+
+    /**
+     * @description Says that a sibling maximum (setMaximumSlotName) of 0
+     * means "no maximum" (not set, or unlimited) rather than "none allowed".
+     * @param {Boolean} aBool
+     * @returns {Slot}
+     * @category Constraints
+     */
+    setZeroMaximumMeansUnlimited (aBool) {
+        return this.setAnnotation("zeroMaximumMeansUnlimited", aBool);
+    }
+
+    zeroMaximumMeansUnlimited () {
+        return this.getAnnotation("zeroMaximumMeansUnlimited") === true;
+    }
+
+    /**
+     * @description The range a number held by this slot on an instance may
+     * take: the declared range (declaredNumberBounds), its maximum lowered
+     * to the sibling slot's value when one is named (setMaximumSlotName). An
+     * unbounded side is -Infinity / Infinity.
+     * @param {Object} anInstance
+     * @returns {{min: Number, max: Number}}
+     * @category Constraints
+     */
+    numberBoundsOn (anInstance) {
+        const declared = this.declaredNumberBounds();
+        return { min: declared.min, max: Math.min(declared.max, this.siblingMaximumOn(anInstance)) };
+    }
+
+    /**
+     * @description The range every instance shares: minimum and maximum, and
+     * the ends of the valid values when only those are accepted. A value
+     * outside it cannot be written.
+     * @returns {{min: Number, max: Number}}
+     * @category Constraints
+     */
+    declaredNumberBounds () {
+        const mins = [this.minimum()].filter(n => Type.isNumber(n));
+        const maxes = [this.maximum()].filter(n => Type.isNumber(n));
+        const values = this.enforcedNumberValues();
+        if (values) {
+            mins.push(Math.min(...values));
+            maxes.push(Math.max(...values));
+        }
+        return { min: Math.max(-Infinity, ...mins), max: Math.min(Infinity, ...maxes) };
+    }
+
+    /**
+     * @description The numbers this slot accepts when it accepts only its
+     * valid values (the setter resets any other to the initial value), or
+     * null when it takes any number.
+     * @returns {Array<Number>|null}
+     * @category Constraints
+     */
+    enforcedNumberValues () {
+        const items = this.validValuesArePermissive() ? null : this.validItems();
+        const values = items ? items.map(item => item.value).filter(v => Type.isNumber(v)) : [];
+        return values.length > 0 ? values.concat([this.initValue()].filter(v => Type.isNumber(v))) : null;
+    }
+
+    siblingMaximumOn (anInstance) {
+        const name = this.maximumSlotName();
+        const value = name ? anInstance[name]() : undefined;
+        if (!Type.isNumber(value) || (value === 0 && this.zeroMaximumMeansUnlimited())) {
+            return Infinity;
+        }
+        return value;
+    }
+
     // --- JSON Schema ---
 
     /**
