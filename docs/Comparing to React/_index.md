@@ -61,7 +61,8 @@ This is just the form. The API endpoints, the database schema, the route that re
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);   // saved locally, synced to the cloud
             slot.setSyncsToView(true);       // the UI updates when it changes
-            slot.setCanEditInspection(true); // shown as an editable field
+            slot.setCanEditInspection(true); // people can edit it
+            slot.setIsSubnodeField(true);    // shown as a field
         }
         {
             const slot = this.newSlot("email", "");
@@ -69,12 +70,17 @@ This is just the form. The API endpoints, the database schema, the route that re
             slot.setShouldStoreSlot(true);
             slot.setSyncsToView(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
         }
     }
 
     initPrototype () {
-        this.setTitle("Contact");
         this.setShouldStore(true);
+        this.setShouldStoreSubnodes(false); // the fields are only a view of the slots
+    }
+
+    title () {
+        return this.name() || "New Contact";
     }
 
 }.initThisClass());

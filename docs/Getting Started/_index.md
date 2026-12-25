@@ -201,11 +201,12 @@ Create your first domain model class inheriting from `SvStorableNode`:
 
     initPrototypeSlots () {
         {
-            const slot = this.newSlot("title", "New Task");
+            const slot = this.newSlot("name", "");
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);   // Persists to IndexedDB
             slot.setSyncsToView(true);       // Live UI updates
-            slot.setCanEditInspection(true); // Editable in Property Inspector
+            slot.setCanEditInspection(true); // Editable
+            slot.setIsSubnodeField(true);    // Shown as a field tile
         }
         {
             const slot = this.newSlot("isCompleted", false);
@@ -213,12 +214,17 @@ Create your first domain model class inheriting from `SvStorableNode`:
             slot.setShouldStoreSlot(true);
             slot.setSyncsToView(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
         }
     }
 
     initPrototype () {
-        this.setTitle("Task");
         this.setShouldStore(true);
+        this.setShouldStoreSubnodes(false); // The field tiles are not data
+    }
+
+    title () {
+        return this.name() || "New Task";
     }
 
 }.initThisClass());
