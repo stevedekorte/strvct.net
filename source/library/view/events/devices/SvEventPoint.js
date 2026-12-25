@@ -61,12 +61,14 @@
             slot.setSlotType("SvDomView");
         }
         /**
-         * @member {Event} event - The associated event object.
+         * @member {MouseEvent|Touch} event - What the browser gave for this point:
+         * the mouse event, or the one Touch (which is not an Event) of a touch
+         * event. Both have a target and a clientX and clientY.
          * @category Event
          */
         {
             const slot = this.newSlot("event", null);
-            slot.setSlotType("Event");
+            slot.setSlotType("Object");
         }
     }
 

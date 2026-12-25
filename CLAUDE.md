@@ -56,6 +56,7 @@ node tests/headless/TestCategorySlots.js   # one test directly (index must be cu
 
 # Accessibility checks, in headless Chromium (run after changing a view's role, label or ARIA state)
 npm run test:accessibility     # once first: npm install && npx playwright install chromium
+npm run test:touch                 # headless Chromium: one touch is one tap (gestures, touch, mouse)
 
 # Lint (eslint.config.js; see Coding Style)
 npx eslint source tests
