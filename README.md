@@ -61,18 +61,21 @@ Define a model class with annotated slots:
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setSyncsToView(true);
         }
         {
             const slot = this.newSlot("email", "");
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setSyncsToView(true);
         }
         {
             const slot = this.newSlot("notes", "");
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setSyncsToView(true);
         }
     }
 
