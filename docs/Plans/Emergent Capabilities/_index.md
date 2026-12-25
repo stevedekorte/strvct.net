@@ -6,7 +6,7 @@ Capabilities that the naked objects architecture makes possible at the framework
 
 | Candidate | Where it goes |
 | --- | --- |
-| Undo / redo | [Undo & Redo](../Undo%20%26%20Redo/) (design proposed 2026-12-23) |
+| Undo / redo | [Undo & Redo](../Undo%20%26%20Redo/) (on hold 2026-12-24) |
 | Search & filtering | [Tile Container Views](../Tile%20Container%20Views/) (container chrome, and search over windowed collections) |
 | Data validation | [JSON Schema](../JSON%20Schema/) (validation against the same annotations) |
 | Automated testing | An idea until wanted |

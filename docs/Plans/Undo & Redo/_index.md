@@ -5,7 +5,41 @@ completion: 0
 ---
 # Undo & Redo
 
-**Status (2026-12-23): design proposed, nothing built.** Everything here is open for discussion; the [open questions](#open-questions) come with recommendations. Claims about existing code were read in the source, not tested.
+**Status (2026-12-24): on hold, nothing built.** Steve's call: worth having in strvct in a general form, but hard to get right, and not worth enough to the game's players now. The design below was written 2026-12-23. A discussion the next day changed parts of it; [read that first](#what-the-discussion-changed). Claims about existing code were read in the source, not tested.
+
+## What the discussion changed
+
+Directions, not decisions. Where they differ from the sections below, these are the later thinking.
+
+**Containers are marked in the tree.** A node has one of three undo states, resolved like the editability cascade (`subtreeIsUserEditable`), where the nearest opinion wins:
+
+| State | Meaning |
+| --- | --- |
+| No opinion (default) | Changes pass up to the parent |
+| Container | Changes here, and those passed up, are recorded here |
+| Off | Changes here are not recorded |
+
+- The root of a document is a container unless it says otherwise. This goes by position, not class: a character is a document in an account, but part of the session's document in a session.
+- A change is recorded in one container only. Undo stops at the nearest container even when its history is empty, so it never reaches into something else.
+- A move between containers changes two histories, and a transaction covers one pool. Leave such moves out until both sides can be undone together.
+
+**One history per container, and each step names its actor**: a user, another player, an AI. Undo for a person means their own latest step there. Separate histories per actor would lose the order of overlapping changes.
+
+**Undo is selective, not a rewind.** Reversing a change to a character or a location must not touch what happened since, such as new messages. The conversation is "off": it is a record of what was said. Steps from one AI reply share a group, so the reply can be undone whole or in part.
+
+**Record "changed by" as well as "changed to".** Hit points go 20 → 15 by mistake, then 15 → 12 from a real hit. Undoing the mistake should give 17. Restoring the old value gives 20, and "the later change wins" leaves 12. A relative change, such as `adjust` makes, is undone by applying the opposite. Lists work the same way, by element. Text and single choices cannot be combined, so there the later change still wins, and undo says so. A relative change that was cut short by a limit must record what was applied, not what was asked.
+
+**Rights are a separate question.** The tree says where a change is recorded; the [editing check](../Capabilities%20%26%20Permissions/) says who may reverse it. Undo makes a new edit, so it is allowed only if that edit would be.
+
+**An AI gets two operations rather than a key:** look at the history (who, what, before and after, and later steps that touched the same things), and undo a chosen step, with a reply saying what was put back, what was not and why. At first only its own steps. The later steps let it judge what values cannot show: undoing "added a sword" makes no sense once a goblin has stolen it.
+
+**In a shared session** the host would keep the history, and other devices would ask it to undo. Undo restores data, not events: narration heard and dice rolled stay.
+
+**What would bring this back**
+- A second kind of app to design against, such as a simple single-user editor. The game is the hard case (several people, an AI, shared documents); a general design should also feel ordinary in the easy one.
+- Playtests showing that AI mistakes are hard to correct by asking.
+
+If it resumes, start with the [headless spike](#steps), then compare two first uses: an AI undoing its own steps, which needs no view work, and Cmd-Z in a document only one person edits.
 
 ## The idea
 

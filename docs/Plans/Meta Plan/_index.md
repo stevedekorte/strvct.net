@@ -106,7 +106,7 @@ More slot constraints are declared where a wrong value is seen, not as a project
 | [AI Services](../../Services/AI%20Services/) (tools and object messages) | Built 2026-12-14 to 12-15 | No plan page; see [above](#ai-tools-and-object-messages-done-2026-12-15). Ordinary tools got required parameters on 12-15. |
 | [Navigation Feedback](../Navigation%20Feedback/) | Measuring tool built | Next step 2 above: measure the app with `?navtiming=1`, then choose the fix. |
 | [Table Arrangement](../Table%20Arrangement/) | Design proposed | Open questions; first use is the app's inventory. |
-| [Undo & Redo](../Undo%20%26%20Redo/) | Design proposed | Written 2026-12-23, with open questions. Starts with a spike: can a deleted subtree be put back, stored and synced? |
+| [Undo & Redo](../Undo%20%26%20Redo/) | On hold | 2026-12-24: worth having in general form, but not yet. The plan records the design, what the discussion changed, and what would bring it back. |
 | [Sv Companion View](../Sv%20Companion%20View/) | Shipped | In production since 2026-07-07; small leaf behaviors remain. |
 | [Boot Loading View](../Boot%20Loading%20View/) | Shipped | In production; its deferred items stay deferred. |
 | [Summary Format](../Summary%20Format/) | Phase 1 shipped | Template rendering (2026-08-06); the structured editor is not started. |
