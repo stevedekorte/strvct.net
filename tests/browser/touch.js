@@ -133,6 +133,20 @@ async function testFields (browser, url, options, check) {
     await page.waitForTimeout(500);
     const fullName = await page.evaluate(() => window.fields.fullName());
     check(fullName.length === 4 && fullName.includes("X"), "a text field takes typing after a tap: " + fullName);
+
+    // while still editing: the first tap elsewhere ends the editing and counts, once
+    const isEditing = () => page.evaluate(() => SvGestureManager.shared().isPaused());
+    const wasEditing = [await isEditing()];
+    await press("isMember");
+    check(await isMember() === false, "the first tap on a checkbox after typing counts, once");
+    await press(fullName);
+    if (!options.hasTouch) {
+        await press(fullName);
+    }
+    wasEditing.push(await isEditing());
+    await press("Greet");
+    check(await page.evaluate(() => window.greetings) === 3, "and so does the first tap on an action");
+    check(wasEditing.join() === "true,true", "the field was being edited both times: " + wasEditing.join(" "));
     await page.context().close();
 }
 

@@ -377,6 +377,14 @@
         }
 
         /**
+         * @member {Boolean} wasRefusedByPause - the last activation request came while gestures were paused (a text field was being edited)
+         */
+        {
+            const slot = this.newSlot("wasRefusedByPause", false);
+            slot.setSlotType("Boolean");
+        }
+
+        /**
          * @member {Boolean} isActive - whether the gesture is active
          */
         {
@@ -777,6 +785,7 @@
      */
     requestActivationIfNeeded () {
         if (this.shouldRequestActivation()) {
+            this.setWasRefusedByPause(SvGestureManager.shared().isPaused());
             return SvGestureManager.shared().requestActiveGesture(this);
         }
         this.setIsActive(true);
@@ -1008,12 +1017,24 @@
     }
 
     /**
+     * @description Whether a mouse event only repeats a touch this gesture has
+     * already heard. A touch refused because a text field was being edited has
+     * not been: the browser's mouse press after it ends the editing, and the
+     * release completes the gesture, so the first tap elsewhere counts.
+     * @param {MouseEvent} event - The mouse event.
+     * @returns {Boolean} True if the event should be ignored.
+     */
+    didHandleTouchOfMouseEvent (event) {
+        return !this.wasRefusedByPause() && SvTouchScreen.shared().isFollowUpMouseEvent(event);
+    }
+
+    /**
      * @description Handles the down event.
      * @param {Event} event - The event.
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseDown (event) {
-        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+        if (this.didHandleTouchOfMouseEvent(event)) {
             return;
         }
         this.emulateDownIfNeeded(event);
@@ -1056,7 +1077,7 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseUp (event) {
-        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+        if (this.didHandleTouchOfMouseEvent(event)) {
             return;
         }
         this.onUp(event);
@@ -1088,7 +1109,7 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseDownCapture (event) {
-        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+        if (this.didHandleTouchOfMouseEvent(event)) {
             return;
         }
         this.emulateDownIfNeeded(event);
@@ -1111,7 +1132,7 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onMouseUpCapture (event) {
-        if (SvTouchScreen.shared().isFollowUpMouseEvent(event)) {
+        if (this.didHandleTouchOfMouseEvent(event)) {
             return;
         }
         this.onUp(event);
@@ -1134,6 +1155,7 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onTouchStart (event) {
+        this.setWasRefusedByPause(false);
         this.onDown(event);
     }
 
@@ -1173,6 +1195,7 @@
      * @returns {SvGestureRecognizer} The updated gesture recognizer.
      */
     onTouchStartCapture (event) {
+        this.setWasRefusedByPause(false);
         this.onDown(event);
     }
 
