@@ -6,13 +6,16 @@
   "content": [
     {
       "type": "ContentText",
+      "body": "<video controls playsinline preload=\"none\" width=\"1920\" height=\"1080\" poster=\"docs/resources/video/strvct-explainer.jpg\" aria-label=\"A short introduction to STRVCT\" style=\"display:block;width:100%;height:auto\"><source src=\"docs/resources/video/strvct-explainer.mp4\" type=\"video/mp4\"><track kind=\"captions\" src=\"docs/resources/video/strvct-explainer.vtt\" srclang=\"en\" label=\"English\"><a href=\"docs/resources/video/strvct-explainer.mp4\">Watch the two-minute introduction</a></video>"
+    },
+    {
+      "type": "ContentText",
       "body": "<p><strong>You write the domain model. STRVCT does the rest while the app runs:</strong> it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.</p><p><strong>Why this hasn't worked before.</strong> The idea is old; it's called <em>Naked Objects</em>. Its weakness was that generated interfaces looked like database forms, so real applications ended up hand-building their screens anyway.</p><p><strong>What's different here.</strong> STRVCT starts from an observation: nearly every screen in an information app comes down to a few decisions about the data. What is visible? Does each item open beside its parent, as a column or tab, or sit inside it, as a section of a document? How are lists arranged? The framework handles the mechanics, including navigation and adapting to screen size. You state your choices as small hints on the model. So changing how something looks means changing a hint, not rewriting a screen.</p><p><a href=\"docs/Naked%20Objects/index.html\"><strong>Read the paper →</strong></a></p>"
     },
     {
       "type": "ContentCards",
       "columns": 3,
       "items": [
-        "docs/First Principles",
         "docs/Naked Objects",
         "docs/Getting Started",
         "Example App",

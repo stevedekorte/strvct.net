@@ -28,13 +28,16 @@ In STRVCT the same change is one slot declaration:
 ```javascript
 {
     const slot = this.newSlot("dueDate", null);
-    slot.setSlotType("Date");
+    slot.setSlotType("String");
+    slot.setFieldInspectorClassName("SvCalendarDateField"); // a day, "YYYY-MM-DD"
     slot.setShouldStoreSlot(true);
     slot.setCanEditInspection(true);
+    slot.setIsSubnodeField(true);
+    slot.setSyncsToView(true);
 }
 ```
 
-That declaration is read by every layer that needs it. The UI layer reads the type and editability and produces a date editor. The persistence layer reads the storage flag and tracks the slot for dirty-checking and commit. The synchronization layer observes it and schedules view updates. The accessibility layer derives ARIA attributes from it. The internationalization layer translates its label. Each layer reads only the annotations it cares about; none of them coordinate with each other; none of them can fall out of sync with the model because there is nothing separate to fall out of sync.
+That declaration is read by every layer that needs it. The UI layer reads the field and editability and produces a calendar date picker. The persistence layer reads the storage flag and tracks the slot for dirty-checking and commit. The synchronization layer observes it and schedules view updates. The accessibility layer derives ARIA attributes from it. The internationalization layer translates its label. Each layer reads only the annotations it cares about; none of them coordinate with each other; none of them can fall out of sync with the model because there is nothing separate to fall out of sync.
 
 ## The approach
 
@@ -61,23 +64,30 @@ Define a model class with annotated slots:
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
         }
         {
             const slot = this.newSlot("email", "");
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
         }
         {
             const slot = this.newSlot("notes", "");
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
         }
     }
 
     initPrototype () {
         this.setShouldStore(true);
+        this.setShouldStoreSubnodes(false);
         this.setNodeCanInspect(true);
         this.setNodeCanEditTitle(true);
         this.setTitle("New Contact");

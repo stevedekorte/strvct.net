@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-25 · 68ae75de
+Site build: STRVCT · 2026-12-25 · a1040d1a
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -15,6 +15,8 @@ Source: /
 
 Write the domain model. Get the application.
 
+[Watch the two-minute introduction](docs/resources/video/strvct-explainer.mp4)
+
 **You write the domain model. STRVCT does the rest while the app runs:** it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
 **Why this hasn't worked before.** The idea is old; it's called *Naked Objects*. Its weakness was that generated interfaces looked like database forms, so real applications ended up hand-building their screens anyway.
@@ -23,7 +25,6 @@ Write the domain model. Get the application.
 
 [**Read the paper →**](docs/Naked%20Objects/index.html)
 
-- [First Principles](docs/First%20Principles/index.html?back=..%2F..%2Findex.html) — What would we build if we started from first principles?
 - [Naked Objects](docs/Naked%20Objects/index.html?back=..%2F..%2Findex.html) — From Domain Models to Complete Applications
 - [Getting Started](docs/Getting%20Started/index.html?back=..%2F..%2Findex.html) — Setup, integration, directory conventions, build pipeline, and running your first Strvct application.
 - [Example App](Example%20App/index.html) — A complete contacts application in four classes, with zero view code.
@@ -371,7 +372,8 @@ This is just the form. The API endpoints, the database schema, the route that re
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);   // saved locally, synced to the cloud
             slot.setSyncsToView(true);       // the UI updates when it changes
-            slot.setCanEditInspection(true); // shown as an editable field
+            slot.setCanEditInspection(true); // people can edit it
+            slot.setIsSubnodeField(true);    // shown as a field
         }
         {
             const slot = this.newSlot("email", "");
@@ -379,12 +381,17 @@ This is just the form. The API endpoints, the database schema, the route that re
             slot.setShouldStoreSlot(true);
             slot.setSyncsToView(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
         }
     }
 
     initPrototype () {
-        this.setTitle("Contact");
         this.setShouldStore(true);
+        this.setShouldStoreSubnodes(false); // the fields are only a view of the slots
+    }
+
+    title () {
+        return this.name() || "New Contact";
     }
 
 }.initThisClass());
@@ -2224,11 +2231,12 @@ Create your first domain model class inheriting from `SvStorableNode`:
 
     initPrototypeSlots () {
         {
-            const slot = this.newSlot("title", "New Task");
+            const slot = this.newSlot("name", "");
             slot.setSlotType("String");
             slot.setShouldStoreSlot(true);   // Persists to IndexedDB
             slot.setSyncsToView(true);       // Live UI updates
-            slot.setCanEditInspection(true); // Editable in Property Inspector
+            slot.setCanEditInspection(true); // Editable
+            slot.setIsSubnodeField(true);    // Shown as a field tile
         }
         {
             const slot = this.newSlot("isCompleted", false);
@@ -2236,12 +2244,17 @@ Create your first domain model class inheriting from `SvStorableNode`:
             slot.setShouldStoreSlot(true);
             slot.setSyncsToView(true);
             slot.setCanEditInspection(true);
+            slot.setIsSubnodeField(true);
         }
     }
 
     initPrototype () {
-        this.setTitle("Task");
         this.setShouldStore(true);
+        this.setShouldStoreSubnodes(false); // The field tiles are not data
+    }
+
+    title () {
+        return this.name() || "New Task";
     }
 
 }.initThisClass());
@@ -13799,6 +13812,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Name");
         }
         {
@@ -13807,6 +13821,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Email");
         }
         {
@@ -13815,6 +13830,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Phone");
         }
         {
@@ -13823,6 +13839,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
             slot.setShouldStoreSlot(true);
             slot.setCanEditInspection(true);
             slot.setIsSubnodeField(true);
+            slot.setSyncsToView(true);
             slot.setLabel("Notes");
         }
     }
@@ -13850,6 +13867,7 @@ A single contact with four fields. Each slot is annotated for storage, editing, 
 That's the entire Contact class. The framework reads the slot annotations and generates:
 - An editable tile in the contacts list (showing `title()` and `subtitle()`)
 - When you select it, a column of labeled, editable fields, one per slot marked `setIsSubnodeField(true)`. The fields are views of the slots, not stored children, which is why the class stores its slots and not its subnodes
+- Views that follow the data: with `setSyncsToView(true)`, a change made from code, such as an import, a sync, or an AI agent's edit, shows on screen as soon as it happens, just as typing does
 - Automatic persistence to IndexedDB whenever any field changes
 - Change notifications that keep the tile in sync with the field values
 

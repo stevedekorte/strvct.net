@@ -101,11 +101,21 @@
     }
 
     /**
-     * @description Sets up the subnodes.
+     * @description Makes the group's resources, once: the app and the user
+     * interface may both ask, and share the one run.
      * @returns {Promise<SvResourceGroup>}
-     * @category Resource Management
+     * @category Initialization
      */
-    async setupSubnodes () {
+    setupSubnodes () {
+        return this.sharedPromiseNamed("setupSubnodes", () => this.asyncAddUrlResources());
+    }
+
+    /**
+     * @description Makes a resource for each file the group handles, loading those that can't be deferred.
+     * @returns {Promise<SvResourceGroup>}
+     * @category Initialization
+     */
+    async asyncAddUrlResources () {
         //console.log(this.logPrefix(), ".setupSubnodes begin with " + this.urlResources().length + " url resources");
 
         await this.urlResources().promiseParallelForEach(async (r) => {
