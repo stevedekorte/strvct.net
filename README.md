@@ -4,7 +4,7 @@ A JavaScript framework in which the domain model is the only thing you write. Th
 
 ## The problem
 
-Consider what it costs to add one property — say, `dueDate` — to a `Task` in a conventional application:
+Consider what it costs to add one property — say, `priority` — to a `Task` in a conventional application:
 
 | Layer | What changes |
 |---|---|
@@ -27,17 +27,19 @@ In STRVCT the same change is one slot declaration:
 
 ```javascript
 {
-    const slot = this.newSlot("dueDate", null);
-    slot.setSlotType("String");
-    slot.setFieldInspectorClassName("SvCalendarDateField"); // a day, "YYYY-MM-DD"
+    const slot = this.newSlot("priority", 1);
+    slot.setSlotType("Number");
+    slot.setMinimum(1);
+    slot.setMaximum(5);
     slot.setShouldStoreSlot(true);
-    slot.setCanEditInspection(true);
+    slot.setIsInJsonSchema(true);
     slot.setIsSubnodeField(true);
     slot.setSyncsToView(true);
+    slot.setLabel("Priority");
 }
 ```
 
-That declaration is read by every layer that needs it. The UI layer reads the field and editability and produces a calendar date picker. The persistence layer reads the storage flag and tracks the slot for dirty-checking and commit. The synchronization layer observes it and schedules view updates. The accessibility layer derives ARIA attributes from it. The internationalization layer translates its label. Each layer reads only the annotations it cares about; none of them coordinate with each other; none of them can fall out of sync with the model because there is nothing separate to fall out of sync.
+That declaration is read by every layer that needs it. The UI layer reads the type and limits and produces a number field that says when an entry is out of range. The persistence layer reads the storage flag and tracks the slot for dirty-checking and commit. The JSON layer reads the schema flag and includes the slot, with its limits, in the schema used for exchange and AI editing. The synchronization layer observes it and schedules view updates. The accessibility layer derives ARIA attributes from it. The internationalization layer translates its label. Each layer reads only the annotations it cares about; none of them coordinate with each other; none of them can fall out of sync with the model because there is nothing separate to fall out of sync.
 
 ## The approach
 
