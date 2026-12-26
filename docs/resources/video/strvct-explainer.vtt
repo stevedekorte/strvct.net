@@ -1,75 +1,120 @@
 WEBVTT
 
-00:00.500 --> 00:04.850
+00:00.500 --> 00:04.830
 In most apps, adding one property
 means changing a dozen places.
 
-00:05.330 --> 00:07.900
+00:05.330 --> 00:09.500
+The model, and its validation.
+The database, and a migration.
+
+00:09.650 --> 00:11.850
+Serialization, and the API.
+
+00:12.300 --> 00:14.750
+The form, the detail view, and the list.
+
+00:14.850 --> 00:18.330
+App state, translations,
+accessibility, and tests.
+
+00:19.180 --> 00:21.800
 In STRVCT, you write only the model.
 
-00:07.950 --> 00:10.350
+00:21.850 --> 00:24.180
 Each property is described once.
 
-00:10.830 --> 00:14.000
+00:24.680 --> 00:27.790
+Annotations on the property
+tell the framework the rest.
+
+00:28.540 --> 00:31.920
+Give it a type and limits,
+and entries are checked against them.
+
+00:32.720 --> 00:36.730
+Mark it stored, and it's saved and loaded,
+with no migration to add it.
+
+00:37.530 --> 00:40.500
+Put it in the schema,
+and it can travel as JSON,
+
+00:40.600 --> 00:43.300
+sync to the cloud, and be edited by AI.
+
+00:44.100 --> 00:48.270
+Make it an editable field, and it appears
+on screen with the right control.
+
+00:49.070 --> 00:52.590
+Sync it to the view, and everything
+showing it stays up to date.
+
+00:53.390 --> 00:57.420
+Give it a label, and that's what gets translated,
+and what screen readers say.
+
+00:58.220 --> 01:01.570
+And tests can run on the model alone,
+without a browser.
+
+01:02.570 --> 01:05.700
 These four small classes
 are a whole contacts app.
 
-00:14.100 --> 00:17.800
+01:05.800 --> 01:09.490
 The interface comes from the live objects,
 with no view code.
 
-00:18.250 --> 00:20.350
+01:09.990 --> 01:11.900
 Edit a field, and the list follows.
 
-00:20.450 --> 00:22.500
+01:12.000 --> 01:14.190
 Reload, and it's still there.
 
-00:22.900 --> 00:25.450
+01:14.640 --> 01:17.280
 Everything is saved on your device,
 automatically.
 
-00:25.550 --> 00:27.400
-There's no storage code to write.
-
-00:27.870 --> 00:29.200
+01:17.830 --> 01:21.430
 Want a different layout?
+Change a hint on the model, not a screen.
 
-00:29.250 --> 00:31.600
-Change a hint on the model,
-not a screen.
-
-00:32.320 --> 00:34.000
+01:22.280 --> 01:23.800
 And it fits the space it has.
 
-00:34.050 --> 00:37.600
+01:23.900 --> 01:27.470
 On a phone, the columns become
 one screen at a time.
 
-00:38.310 --> 00:41.700
+01:28.270 --> 01:31.470
 Screen reader labels and translations
 come from the model too.
 
-00:42.260 --> 00:44.350
+01:32.220 --> 01:34.200
 The same model can sync to the cloud,
 
-00:44.420 --> 00:47.500
+01:34.300 --> 01:37.330
 exchange JSON, and be edited by AI.
 
-00:48.070 --> 00:51.300
+01:38.030 --> 01:41.070
 Ask an agent for a change,
 and it appears in the app.
 
-00:52.010 --> 00:53.750
+01:41.970 --> 01:43.500
 It already runs a real product:
 
-00:53.800 --> 00:57.200
-undreamedof.ai,
-a tabletop role-playing game.
+01:43.600 --> 01:47.060
+undreamedof.ai, a tabletop
+role-playing game.
 
-00:57.900 --> 01:01.000
+01:47.860 --> 01:50.880
 It's open source, and the interface
 needs no build step.
 
-01:01.620 --> 01:05.800
+01:51.580 --> 01:53.900
 STRVCT. Write the domain model.
+
+01:54.000 --> 01:55.530
 Get the application.
