@@ -417,6 +417,26 @@
     }
 
     /**
+     * @description Whether an earlier commit of a pool landed: the cloud
+     * answers a request id it has a receipt for as it did the first time. Asked
+     * by an empty commit on the version the earlier one was made on, once the
+     * pool is known to be past it, so it is a conflict when there is no receipt
+     * and never writes anything. Throws when the cloud gives neither answer:
+     * not knowing is not a no.
+     * @param {Object} commit - { poolId, baseVersion }
+     * @param {String} requestId - the earlier commit's
+     * @returns {Promise<Boolean>}
+     * @category Write
+     */
+    async asyncDidCommitLand (commit, requestId) {
+        const answer = await this.asyncCommit({ poolId: commit.poolId, baseVersion: commit.baseVersion, requestId: requestId, writes: [], deletes: [] });
+        if (!answer || (answer.status !== "committed" && answer.status !== "conflict")) {
+            throw Object.assign(new Error("could not learn whether a commit of " + commit.poolId + " landed: " + (answer && (answer.reason || answer.status))), { code: answer && answer.code });
+        }
+        return answer.status === "committed";
+    }
+
+    /**
      * @description Writes a pool that is only its root row — a folder (Plans/
      * Placed Subnodes §3, folders are one-row pools): creates it (base version
      * 0, in the given scope) or replaces its root row at the version the

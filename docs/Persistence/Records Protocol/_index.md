@@ -94,7 +94,7 @@ Every ready pool's root row in a scope, ordered by `(parentId, orderKey, objectI
 
 The one way to write. In one transaction, the server:
 
-1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week.
+1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week. A client that never heard an answer can ask for it later: an empty commit with the old `requestId` and `baseVersion`, once the pool is known to be past that version, answers `committed` if the old one landed and `conflict` if not, and writes nothing.
 2. **Compares versions.** If the pool's version is not `baseVersion`, it answers `{ status: "conflict", version }` with the current version (once it has checked the caller may write). Then the client reads the changes and tries again.
 3. **Checks the write**: the caller must be allowed to write the pool's scope. A new pool's scope is the one its id names, else `create.scopeId`, else the caller's own. A scoped id and a different `create.scopeId` are refused.
 4. **Writes**: each row in `writes` is written in full (a write replaces the row), and each `{ poolId, objectId }` in `deletes` becomes a tombstone. Every written row and tombstone is stamped with the new version, `baseVersion + 1`. The blob hashes each written payload names are recorded, so blob GC knows which blobs are still in use.

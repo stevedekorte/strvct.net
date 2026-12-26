@@ -3,6 +3,7 @@
     "SvObjectPool.js",
     "SvObjectPool_textBlobs.js",
     "SvObjectPool_cloudMirror.js",
+    "SvObjectPool_unansweredCommits.js",
     "SvObjectPool_reading.js",
     "SvObjectPool_windowedCollections.js",
     "SvObjectPool_contentChanges.js",

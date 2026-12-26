@@ -411,7 +411,10 @@
 
     async asyncDeletePool (poolId) {
         const keys = this.rowsForPool(poolId).map(row => ({ poolId: row.poolId, objectId: row.objectId }));
-        await this.asyncDelete(keys);
+        await this.asyncBeginBatch();
+        keys.forEach(key => this.deleteRowInBatch(key.poolId, key.objectId));
+        this.forgetUnansweredCommitsInBatch(poolId);
+        await this.asyncCommitBatch();
         if (this.isReplicaPoolId(poolId)) {
             await this.asyncMarkReplicaPool(poolId, false);
         }
@@ -563,6 +566,47 @@
         await this.kvMap().promiseBegin();
         this.kvMap().atPut(SvLocalRecordStore.settingsPrefix() + name, JSON.stringify(value));
         await this.kvMap().promiseCommit();
+        return this;
+    }
+
+    // --- commits sent to the cloud and not answered (SvObjectPool_unansweredCommits) ---
+
+    /**
+     * @description Stores that a commit is about to be sent. Commits made on
+     * the same version are kept together, as any of them may have landed.
+     * @param {String} poolId
+     * @param {Object} commit - { requestId, baseVersion }
+     * @returns {Promise}
+     * @category Unanswered Commits
+     */
+    async asyncNoteUnansweredCommit (poolId, commit) {
+        const requestIds = this.unansweredRequestIds(poolId, commit.baseVersion).concat([commit.requestId]);
+        const maxIds = 40;
+        if (requestIds.length > maxIds) {
+            requestIds.splice(maxIds / 2, 1); // a long time offline: the likely ones are the first, as the connection dropped, and the latest
+        }
+        await this.asyncSetSetting(this.unansweredCommitsSettingName(poolId), { baseVersion: commit.baseVersion, requestIds: requestIds });
+    }
+
+    /**
+     * @description The request ids of the commits made on a version of a pool
+     * that were sent and not answered as committed, oldest first.
+     * @param {String} poolId
+     * @param {Number} baseVersion
+     * @returns {Array<String>}
+     * @category Unanswered Commits
+     */
+    unansweredRequestIds (poolId, baseVersion) {
+        const noted = this.settingAt(this.unansweredCommitsSettingName(poolId));
+        return noted && noted.baseVersion === baseVersion ? noted.requestIds : [];
+    }
+
+    unansweredCommitsSettingName (poolId) {
+        return "unansweredCommits/" + poolId;
+    }
+
+    forgetUnansweredCommitsInBatch (poolId) {
+        this.kvMap().removeKey(SvLocalRecordStore.settingsPrefix() + this.unansweredCommitsSettingName(poolId));
         return this;
     }
 

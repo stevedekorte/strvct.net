@@ -62,6 +62,11 @@
             slot.setDescription("pid → signature (payload and placement) of what the cloud projection holds; null when unknown");
         }
         {
+            const slot = this.newSlot("toldVersion", 0);
+            slot.setSlotType("Number");
+            slot.setDescription("the last version a commit's answer named to the caller, who tells the replicas (0: none yet)");
+        }
+        {
             const slot = this.newSlot("entryCache", null);
             slot.setSlotType("Map");
             slot.setFinalInitProto(Map);

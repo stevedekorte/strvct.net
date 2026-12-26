@@ -1,6 +1,6 @@
 # STRVCT — Full Documentation
 
-Site build: STRVCT · 2026-12-24 · 4c512fa6
+Site build: STRVCT · 2026-12-25 · 68ae75de
 
 You write the domain model. STRVCT does the rest while the app runs: it presents your objects in a user interface on desktop and phone, stores them locally, syncs them to the cloud, imports and exports them as JSON, and lets AI agents read and edit them. Nothing is generated ahead of time: views are created from the live objects as the user navigates, and they update when the objects change. Add a property, annotate it, and every part picks it up. There is no separate form, storage mapping, or tool schema to write.
 
@@ -5668,10 +5668,10 @@ Edits are saved locally first at the end of the event loop. Sending them to the 
 
 1. **Flush Local Writes:** Flushes pending local IndexedDB writes and computes changed rows since the last acknowledged cloud snapshot (`cloudChanges()`).
 2. **Post Commit Request:** Sends modified rows with the local root's `version` as `baseVersion` and a unique `requestId`.
-3. **Idempotent Receipts:** The server records the `requestId`. If a network interruption causes the client to retry the request, the server returns the saved receipt without double-incrementing the pool version.
+3. **Receipts, and Commits Whose Answer Never Arrives:** The server keeps a receipt for each `requestId` that landed. A page can close, or the connection drop, after a commit lands and before its answer arrives, which leaves the local copy a version behind. So the local store notes each commit's `requestId` and `baseVersion` before it is sent, and forgets them once a commit is answered as `committed` (`SvObjectPool_unansweredCommits`). While one is outstanding, each new try first makes a small read (`asyncRootRows`), so retries with no connection send no content and note no more ids. When a projection's version landed unanswered, the next successful commit names it in `projection` with null `writes` and `deletes`, so the caller can tell the replicas to read it.
 4. **Optimistic Concurrency Control:**
    - **`committed`**: The server's new `version` is stamped on local rows, and the snapshot advances.
-   - **`conflict`**: Another client committed first. The caller invokes `holdsCommitContent(commit)` to check if its edits were included before reloading remote changes (`cloud wins`).
+   - **`conflict`**: The pool has moved on. If a receipt shows that one of this device's own noted commits made the current version, the pool takes that version and what the cloud holds as its snapshot, and sends what changed since; the caller sees `committed`. Otherwise another client committed first. The caller invokes `holdsCommitContent(commit)` to check if its edits were included before reloading remote changes (`cloud wins`).
    - **`refused`**: The commit violated a rule (e.g. attempting to edit server-owned columns).
 
 ---
@@ -6106,7 +6106,7 @@ Every ready pool's root row in a scope, ordered by `(parentId, orderKey, objectI
 
 The one way to write. In one transaction, the server:
 
-1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week.
+1. **Looks up the receipt** for `(poolId, requestId)`. If there is one, a retry of this commit has already landed, and the server answers what it answered the first time and writes nothing. Receipts are kept at least a week. A client that never heard an answer can ask for it later: an empty commit with the old `requestId` and `baseVersion`, once the pool is known to be past that version, answers `committed` if the old one landed and `conflict` if not, and writes nothing.
 2. **Compares versions.** If the pool's version is not `baseVersion`, it answers `{ status: "conflict", version }` with the current version (once it has checked the caller may write). Then the client reads the changes and tries again.
 3. **Checks the write**: the caller must be allowed to write the pool's scope. A new pool's scope is the one its id names, else `create.scopeId`, else the caller's own. A scoped id and a different `create.scopeId` are refused.
 4. **Writes**: each row in `writes` is written in full (a write replaces the row), and each `{ poolId, objectId }` in `deletes` becomes a tombstone. Every written row and tombstone is stamped with the new version, `baseVersion + 1`. The blob hashes each written payload names are recorded, so blob GC knows which blobs are still in use.
