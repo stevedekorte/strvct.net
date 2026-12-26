@@ -171,7 +171,10 @@
         // the record from pruning).
         const cloud = this.cloudLastModified() || 0;
         // the stamp is bookkeeping, not an edit of its own
-        SvObjectPool.applyAsNonEdit(() => this.setLocalLastModified(Math.max(Date.now(), cloud + 1)));
+        // (past its own last value too: didSyncToCloudAsOf tells by it whether
+        // there was an edit since)
+        const local = this.localLastModified() || 0;
+        SvObjectPool.applyAsNonEdit(() => this.setLocalLastModified(Math.max(Date.now(), cloud + 1, local + 1)));
         return this;
     }
 
@@ -199,6 +202,24 @@
             });
         } finally {
             this._suppressLocalModifiedTouch = false;
+        }
+        return this;
+    }
+
+    /**
+     * @description Called after a save to the cloud was answered, with the
+     * localLastModified there was when it was sent. An edit stored while the
+     * save was in flight was not in it, so the item still needs a sync: marked
+     * as synced, it was never sent once the page reloaded (2026-12-25).
+     * @param {Number|null} sentStamp
+     * @returns {SvSyncableJsonGroup} This instance
+     * @category Sync
+     */
+    didSyncToCloudAsOf (sentStamp) {
+        const wasEditedSince = this.localLastModified() !== sentStamp;
+        this.didSyncToCloud(Date.now());
+        if (wasEditedSince) {
+            this.touchLocalModified(); // in the cloud, and behind that edit
         }
         return this;
     }

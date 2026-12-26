@@ -143,6 +143,18 @@ conformanceCase("a retried request gets its first answer and writes nothing agai
     assert.strictEqual(pool.version, 2, "the version moved once");
 });
 
+conformanceCase("an empty commit with an old request id tells whether that commit landed, and writes nothing", async (t) => {
+    await t.commit(commitOf("p", 0, [row("p", "p", {})]));
+    const landed = { poolId: "p", baseVersion: 1, requestId: "its-answer-was-lost", writes: [row("p", "x", { b: 1 })], deletes: [] };
+    await t.commit(landed);
+    const ask = requestId => t.commit({ poolId: "p", baseVersion: 1, requestId, writes: [], deletes: [] });
+    assert.deepStrictEqual(await ask("its-answer-was-lost"), { status: "committed", version: 2 }, "one that landed");
+    assert.deepStrictEqual(await ask("never-arrived"), { status: "conflict", version: 2 }, "one that did not");
+    const pool = await t.open("p");
+    assert.strictEqual(pool.version, 2, "asking moved nothing");
+    assert.deepStrictEqual(JSON.parse(pool.records.find(r => r.objectId === "x").payloadJson), { b: 1 }, "and wrote nothing");
+});
+
 conformanceCase("a root keeps its placement unless a write moves it; a windowed element keeps its own", async (t) => {
     await t.commit(commitOf("s", 0, [row("s", "s", { v: 0 }, { parentId: "folder", orderKey: "k" }), row("s", "m1", { t: 1 }, { parentId: "chat", orderKey: "a0" })]));
     await t.commit(commitOf("s", 1, [row("s", "s", { v: 1 }), row("s", "m1", { t: 1 }, { parentId: "chat", orderKey: "a1" })]));

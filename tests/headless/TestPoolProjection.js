@@ -112,6 +112,7 @@ function fakeBackendOver (memoryStore, calls) {
             calls.push({ name, args });
             switch (name) {
                 case "records-open": return { pool: await memoryStore.asyncOpen(args.poolId) };
+                case "records-roots": return { rows: await memoryStore.asyncRootRows(args.poolIds) };
                 case "records-changes": return { changes: await memoryStore.asyncReadChanges(args.poolId, args.sinceVersion) };
                 case "records-commit": {
                     const result = await memoryStore.asyncCommit(args);

@@ -167,10 +167,10 @@ Edits are saved locally first at the end of the event loop. Sending them to the 
 
 1. **Flush Local Writes:** Flushes pending local IndexedDB writes and computes changed rows since the last acknowledged cloud snapshot (`cloudChanges()`).
 2. **Post Commit Request:** Sends modified rows with the local root's `version` as `baseVersion` and a unique `requestId`.
-3. **Idempotent Receipts:** The server records the `requestId`. If a network interruption causes the client to retry the request, the server returns the saved receipt without double-incrementing the pool version.
+3. **Receipts, and Commits Whose Answer Never Arrives:** The server keeps a receipt for each `requestId` that landed. A page can close, or the connection drop, after a commit lands and before its answer arrives, which leaves the local copy a version behind. So the local store notes each commit's `requestId` and `baseVersion` before it is sent, and forgets them once a commit is answered as `committed` (`SvObjectPool_unansweredCommits`). While one is outstanding, each new try first makes a small read (`asyncRootRows`), so retries with no connection send no content and note no more ids. When a projection's version landed unanswered, the next successful commit names it in `projection` with null `writes` and `deletes`, so the caller can tell the replicas to read it.
 4. **Optimistic Concurrency Control:**
    - **`committed`**: The server's new `version` is stamped on local rows, and the snapshot advances.
-   - **`conflict`**: Another client committed first. The caller invokes `holdsCommitContent(commit)` to check if its edits were included before reloading remote changes (`cloud wins`).
+   - **`conflict`**: The pool has moved on. If a receipt shows that one of this device's own noted commits made the current version, the pool takes that version and what the cloud holds as its snapshot, and sends what changed since; the caller sees `committed`. Otherwise another client committed first. The caller invokes `holdsCommitContent(commit)` to check if its edits were included before reloading remote changes (`cloud wins`).
    - **`refused`**: The commit violated a rule (e.g. attempting to edit server-owned columns).
 
 ---

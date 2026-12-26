@@ -62,20 +62,42 @@
      * deletes, sent with the root row's version as baseVersion. On "committed"
      * the new version is mirrored onto the root row (server-owned, written through
      * the non-dirtying path) and the snapshot advances; on "conflict" nothing
-     * changes and the caller reloads; a refusal is returned as is.
+     * changes and the caller reloads; a refusal is returned as is. A conflict
+     * with this device's own earlier commit, whose answer never arrived, is
+     * settled here and the commit made again (SvObjectPool_unansweredCommits).
      *
      * With `options.projection` (an SvPoolProjection) the projection's changes
      * ride the same commit — one transaction, both or neither — when the two fit
      * in one; otherwise the truth commits first and the projection follows on
      * its own, so the projection never gets ahead of the truth. The answer then
      * carries `projection: { version, baseVersion, writes, deletes }` — what the
-     * replicas' copy received, for the caller's notice.
+     * replicas' copy received, for the caller's notice (writes and deletes
+     * null when they are not known here and the replicas must read them).
      * @param {SvCloudRecordStore} cloudStore
      * @param {Object} [options] { cloudPoolId, create: { scopeId } for a pool's first commit, projection }
      * @returns {Promise<Object>} { status: "committed"|"conflict"|"refused"|"unchanged", version?, code?, reason?, commit?, projection? }
      * @category Cloud Mirror
      */
     async asyncCommitToCloud (cloudStore, options = {}) {
+        const projection = options.projection || null;
+        let answer = await this.asyncCommitOnce(cloudStore, options);
+        if (answer && answer.status === "conflict" && await this.asyncSettleOwnConflict(cloudStore, answer, projection)) {
+            answer = await this.asyncCommitOnce(cloudStore, options);
+            if (answer.status === "unchanged") {
+                answer = Object.assign({}, answer, { status: "committed" }); // nothing changed since the unanswered commit: that one is this save's
+            }
+        }
+        return this.answerTellingOfProjection(answer, projection);
+    }
+
+    /**
+     * @description One attempt of asyncCommitToCloud.
+     * @param {SvCloudRecordStore} cloudStore
+     * @param {Object} options
+     * @returns {Promise<Object>} as asyncCommitToCloud
+     * @category Cloud Mirror
+     */
+    async asyncCommitOnce (cloudStore, options) {
         await this.asyncFlushDirty();
         const rootRow = this.rowForPid(this.poolId());
         assert(rootRow, "the pool has no root row to commit");
@@ -102,7 +124,7 @@
         } else if (projected && !projected.isEmpty) {
             return this.asyncCommitBesideProjection(cloudStore, { commit, sentSnapshot }, { projection, projected });
         }
-        const result = await cloudStore.asyncCommit(commit);
+        const result = await this.asyncSendCommit(cloudStore, commit);
         if (result && result.status === "committed") {
             await this.mirrorCloudVersion(result.version, commit);
             this.setLastSyncedSnapshot(sentSnapshot);
@@ -194,7 +216,7 @@
      */
     async asyncCommitProjection (cloudStore, projection, projected, truthAnswer) {
         const result = await this.asyncSendProjection(cloudStore, { projection, projected }, null);
-        return this.answerFromProjection(truthAnswer, { projection, projected }, result);
+        return this.asyncAnswerFromProjection(cloudStore, { truthAnswer, projection, projected }, result);
     }
 
     /**
@@ -213,7 +235,7 @@
         const projectionWork = this.asyncSendProjection(cloudStore, side, gate);
         const result = await this.asyncCommitTruthOpening(cloudStore, truth, openGate);
         const projectionResult = await projectionWork;
-        return (result && result.status === "committed") ? this.answerFromProjection(result, side, projectionResult) : result;
+        return (result && result.status === "committed") ? this.asyncAnswerFromProjection(cloudStore, Object.assign({ truthAnswer: result }, side), projectionResult) : result;
     }
 
     /**
@@ -225,7 +247,7 @@
     async asyncCommitTruthOpening (cloudStore, truth, openGate) {
         let result = null;
         try {
-            result = await cloudStore.asyncCommit(truth.commit);
+            result = await this.asyncSendCommit(cloudStore, truth.commit);
             if (result && result.status === "committed") {
                 await this.mirrorCloudVersion(result.version, truth.commit);
                 this.setLastSyncedSnapshot(truth.sentSnapshot);
@@ -251,6 +273,34 @@
         } catch (error) {
             return { status: "failed", reason: error && error.message };
         }
+    }
+
+    /**
+     * @description answerFromProjection, once a projection that had moved
+     * without this host hearing (an earlier send whose answer was lost) has
+     * been brought up to date and what still differs sent. Resending it whole
+     * instead would leave the rows removed since in the replicas' copy.
+     * @param {SvCloudRecordStore} cloudStore
+     * @param {Object} side - { truthAnswer, projection, projected }
+     * @param {Object} result - the projection commit's answer
+     * @returns {Promise<Object>}
+     * @category Cloud Mirror
+     */
+    async asyncAnswerFromProjection (cloudStore, side, result) {
+        if (!result || result.status !== "conflict") {
+            return this.answerFromProjection(side.truthAnswer, side, result);
+        }
+        try {
+            await this.asyncSyncProjection(cloudStore, side.projection);
+        } catch {
+            return this.answerFromProjection(side.truthAnswer, side, result); // the cloud can't be read: sent whole with the next save
+        }
+        const projected = side.projection.changes();
+        if (projected.isEmpty) {
+            return side.truthAnswer;
+        }
+        const again = { projection: side.projection, projected };
+        return this.answerFromProjection(side.truthAnswer, again, await this.asyncSendProjection(cloudStore, again, null));
     }
 
     /**
@@ -430,7 +480,8 @@
     /**
      * @description After a commit the server's version and each written row's
      * modifiedVersion are mirrored down — server-owned columns, not content, so
-     * nothing is marked dirty.
+     * nothing is marked dirty. The commit is answered, so the store forgets it
+     * was waiting.
      * @category Cloud Mirror
      */
     async mirrorCloudVersion (version, commit) {
@@ -449,6 +500,7 @@
             rootRow.version = version;
             store.putRowInBatch(rootRow);
         }
+        store.forgetUnansweredCommitsInBatch(this.poolId());
         await store.asyncCommitBatch();
         return this;
     }
