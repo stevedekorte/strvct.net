@@ -40,6 +40,10 @@
             slot.setAllowsNullValue(true);
         }
         {
+            const slot = this.newSlot("placementRole", ""); // what it belongs to ("table"), for the app's CSS to place the bar by: [data-placement-role]
+            slot.setSlotType("String");
+        }
+        {
             const slot = this.newSlot("notices", null); // the list showing it
             slot.setSlotType("SvNotices");
             slot.setAllowsNullValue(true);

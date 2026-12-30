@@ -11,7 +11,8 @@
  * bar at the top of the window: its message, a button per action, and a
  * close button when it can be dismissed. Re-renders on onNoticesChanged; the
  * buttons call the notice's actions (view → model). Hidden when there is no
- * notice. Themed by tokens (--sv-surface-panel, --sv-text, --sv-hairline).
+ * notice. An app places it by the notice's role ([data-placement-role]).
+ * Themed by tokens (--sv-surface-panel, --sv-text, --sv-hairline).
  */
 (class SvNoticeBarView extends SvDomView {
 
@@ -60,6 +61,7 @@
             this.setDisplay("none");
             return this;
         }
+        this.element().dataset.placementRole = notice.placementRole();
         this.setDisplay("flex");
         this.addSubview(SvDomView.clone().setElementClassName("SvNoticeMessage").setTextContent(notice.message()));
         notice.actions().forEach(action => this.addSubview(SvNoticeButtonView.clone().setLabelText(action.label()).setPress(() => action.performFor(notice))));
