@@ -77,9 +77,11 @@
 
         /**
      * @member {Array} inputButtons - more icon buttons beside the input, after
-     * the left button: { id, iconName, isOn, title } each. A click reaches the
-     * conversation's onClickChatInputButton(id). Set by the conversation;
-     * never stored.
+     * the left button: { id, iconName, isOn, title } each, and optionally
+     * placement "end" (after the text instead of before it) and label (words
+     * in place of the icon; shortLabel where there is little room). A click
+     * reaches the conversation's onClickChatInputButton(id). Set by the
+     * conversation; never stored.
      * @category UI
      */
         {
@@ -87,6 +89,34 @@
             slot.setSlotType("Array");
             slot.setShouldStoreSlot(false);
             slot.setSyncsToView(true);
+        }
+
+        /**
+     * @member {Object} inputStatus - what the input does besides taking text
+     * (a microphone that is on, a sentence about to be sent), shown in a line
+     * above it, or null for no line: { text, shortText (where there is little
+     * room), mic: "live" | "speaking" | "muted" | "off", actions: [{ id,
+     * label }] }. An action's click reaches the conversation's
+     * onClickChatInputButton(id). Set with showInputStatus(); never stored.
+     * @category UI
+     */
+        {
+            const slot = this.newSlot("inputStatus", null);
+            slot.setSlotType("JSON Object");
+            slot.setAllowsNullValue(true);
+            slot.setShouldStoreSlot(false);
+            slot.setSyncsToView(true);
+        }
+
+        /**
+     * @member {Boolean} isInputStatusSeen - whether that line is on screen
+     * (the view says): not while the input is collapsed or its column is away.
+     * @category UI
+     */
+        {
+            const slot = this.newSlot("isInputStatusSeen", false);
+            slot.setSlotType("Boolean");
+            slot.setShouldStoreSlot(false);
         }
 
         /**
@@ -384,6 +414,19 @@
             return this;
         }
         this.setInputButtons((this.inputButtons() || []).filter(b => b.id !== id));
+        return this;
+    }
+
+    /**
+   * Shows a line above the input, or none (see inputStatus).
+   * @param {Object|null} info
+   * @returns {SvChatInputNode}
+   * @category UI
+   */
+    showInputStatus (info) {
+        if (JSON.stringify(info) !== JSON.stringify(this.inputStatus())) {
+            this.setInputStatus(info); // unchanged: no view sync
+        }
         return this;
     }
 

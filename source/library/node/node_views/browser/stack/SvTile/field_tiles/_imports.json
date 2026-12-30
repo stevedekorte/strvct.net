@@ -8,6 +8,7 @@
     "SvPasswordFieldTile.js",
     "SvTextAreaFieldTile.js",
     "SvChatMessageTile.js",
+    "SvInputStatusView.js",
     "SvChatInputTile.js",
     "SvChatSendTiming.js",
     "SvImageWellFieldTile.js",

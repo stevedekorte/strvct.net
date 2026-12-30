@@ -550,7 +550,7 @@
             this.setLastSelectionDate(Date.clone());
             // Accessibility: mark as current and move focus
             this.setAriaCurrent(this.ariaCurrent());
-            this.element().focus();
+            this.takeFocusOnSelect();
         } else {
             //this.setShouldShowFlash(true)
             this.setLastSelectionDate(null);
@@ -562,6 +562,10 @@
             tv.didChangeNavSelection(); // handled by onTap?
         }
         //this.updateSubviews()
+    }
+
+    takeFocusOnSelect () {
+        this.element().focus();
     }
 
     // update

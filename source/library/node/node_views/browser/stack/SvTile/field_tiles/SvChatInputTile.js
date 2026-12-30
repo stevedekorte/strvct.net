@@ -13,6 +13,55 @@
 
 (class SvChatInputTile extends SvChatMessageTile {
 
+    initPrototypeSlots () {
+        {
+            const slot = this.newSlot("inputStatusView", null); // the line above the input, while the node has a status
+            slot.setSlotType("SvInputStatusView");
+            slot.setAllowsNullValue(true);
+        }
+    }
+
+    /**
+     * @description A click in the text selects the tile: the caret it gave
+     * stays, so the first click is enough to type.
+     * @category Event
+     */
+    takeFocusOnSelect () {
+        if (!this.valueView().element().contains(document.activeElement)) {
+            super.takeFocusOnSelect();
+        }
+    }
+
+    /**
+     * @description What surrounds the text follows the node also while the
+     * player types: only the text itself is theirs then (see below).
+     * @returns {SvChatInputTile} The current instance.
+     * @category Sync
+     */
+    syncAroundText () {
+        this.syncInputButtons();
+        const info = this.getFromNodeDelegate("inputStatus") || null;
+        if (info) {
+            this.shownInputStatusView().showInfo(info);
+        } else if (this.inputStatusView()) {
+            this.inputStatusView().stopWatchingWhetherSeen();
+            this.contentView().removeSubview(this.inputStatusView());
+            this.setInputStatusView(null);
+        }
+        this.setAttribute("data-input-mic", info ? info.mic : "off");
+        return this;
+    }
+
+    shownInputStatusView () {
+        if (!this.inputStatusView()) {
+            const view = SvInputStatusView.clone().setInputNode(this.node());
+            this.setInputStatusView(view);
+            this.contentView().addSubview(view);
+            view.watchWhetherSeen();
+        }
+        return this.inputStatusView();
+    }
+
     /**
      * @description Value sync with a focused guard. While the user is
      * typing, the node's value legitimately lags the view (the view->node
@@ -55,6 +104,7 @@
         if (valueView && valueView.setPlaceholderText && node && typeof node.valuePlaceholderText === "function") {
             valueView.setPlaceholderText(node.valuePlaceholderText());
         }
+        this.syncAroundText();
         const isFocused = valueView && typeof valueView.isFocused === "function" && valueView.isFocused();
         if (isFocused && node && !node._forceValueViewSync) {
             const nodeValue = this.visibleValue();

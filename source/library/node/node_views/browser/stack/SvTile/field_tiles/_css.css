@@ -180,3 +180,184 @@ SvFieldValueView br {
     color: var(--sv-action-button-disabled);
     cursor: default;
 }
+
+/* --- The line above a chat input (SvInputStatusView) ---
+   Two lines of text high in every state, so nothing moves as it changes. */
+
+.SvInputStatusView {
+    display: flex;
+    order: -1; /* above the input */
+    flex: none;
+    align-items: center;
+    column-gap: 10px;
+    height: 44px;
+    box-sizing: border-box;
+    padding-bottom: 6px;
+    color: var(--sv-text);
+    font-family: var(--sv-face-body);
+    font-size: 15px;
+}
+
+.SvInputStatusText {
+    flex: 1 1 0;
+    min-width: 0;
+    max-height: 38px; /* two whole lines; more can be scrolled to, never half a word */
+    line-height: 19px;
+    overflow-y: auto;
+    text-align: left;
+    white-space: normal;
+}
+
+.SvInputStatusText span {
+    white-space: inherit;
+}
+
+.SvInputStatusShort {
+    display: none;
+}
+
+.SvInputStatusButtons {
+    display: flex;
+    flex: none;
+    column-gap: 8px;
+}
+
+.SvInputStatusButtons button {
+    margin: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    box-sizing: border-box;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--sv-text-muted);
+    border-radius: 0.4em;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    white-space: nowrap;
+}
+
+/* the microphone, and four bars: they breathe while it is on, move while it
+   hears a voice, and lie flat with the microphone struck out while muted */
+.SvInputStatusMic {
+    position: relative;
+    flex: none;
+    width: 42px;
+    height: 22px;
+    color: var(--sv-speaking-color);
+}
+
+.SvInputStatusView[data-mic="off"] .SvInputStatusMic {
+    display: none;
+}
+
+.SvInputStatusMic::before {
+    content: "";
+    position: absolute;
+    inset: 0 22px 0 0;
+    background-color: currentColor;
+    -webkit-mask: var(--sv-input-mic-mask) center / 20px 20px no-repeat;
+    mask: var(--sv-input-mic-mask) center / 20px 20px no-repeat;
+    --sv-input-mic-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a3.5 3.5 0 0 0-3.5 3.5v6a3.5 3.5 0 0 0 7 0v-6A3.5 3.5 0 0 0 12 2zM5 11.5a7 7 0 0 0 6 6.9V22h2v-3.6a7 7 0 0 0 6-6.9h-2a5 5 0 0 1-10 0z'/%3E%3C/svg%3E");
+}
+
+.SvInputStatusView[data-mic="muted"] .SvInputStatusMic {
+    color: var(--sv-text-muted);
+}
+
+.SvInputStatusView[data-mic="muted"] .SvInputStatusMic::before {
+    --sv-input-mic-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a3.5 3.5 0 0 0-3.5 3.5v6a3.5 3.5 0 0 0 7 0v-6A3.5 3.5 0 0 0 12 2zM5 11.5a7 7 0 0 0 6 6.9V22h2v-3.6a7 7 0 0 0 6-6.9h-2a5 5 0 0 1-10 0z'/%3E%3Cpath d='M3 3l18 18' stroke='%23000' stroke-width='2.4'/%3E%3C/svg%3E");
+}
+
+.SvInputStatusMic::after {
+    content: "";
+    position: absolute;
+    inset: 2px 0 2px 24px;
+    background: repeating-linear-gradient(to right, currentColor 0 3px, transparent 3px 5px);
+    transform: scaleY(0.3);
+}
+
+.SvInputStatusView[data-mic="muted"] .SvInputStatusMic::after {
+    transform: scaleY(0.1);
+}
+
+.SvInputStatusView[data-mic="live"] .SvInputStatusMic::after {
+    animation: SvInputMicBreathes 2.8s ease-in-out infinite;
+}
+
+.SvInputStatusView[data-mic="speaking"] .SvInputStatusMic::after {
+    animation: SvInputMicHears 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes SvInputMicBreathes {
+    0%, 100% { transform: scaleY(0.2); opacity: 0.6; }
+    50% { transform: scaleY(0.45); opacity: 1; }
+}
+
+@keyframes SvInputMicHears {
+    0% { transform: scaleY(0.45); }
+    60% { transform: scaleY(1); }
+    100% { transform: scaleY(0.7); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .SvInputStatusView .SvInputStatusMic::after {
+        animation: none !important;
+    }
+    .SvInputStatusView[data-mic="speaking"] .SvInputStatusMic::after {
+        transform: scaleY(1);
+    }
+}
+
+/* the writing line takes the microphone's colour while it is on */
+[data-input-mic="live"] .SvChatInputTileValueView,
+[data-input-mic="speaking"] .SvChatInputTileValueView {
+    border-bottom-color: var(--sv-speaking-color);
+}
+
+/* an input button that says what it does in words */
+.SvLabeledInputButton {
+    flex: none;
+    width: auto !important;
+    padding: 0 12px !important;
+    color: var(--sv-speaking-color);
+    border-color: currentColor !important;
+}
+
+.SvLabeledInputButton > * {
+    display: none !important;
+}
+
+.SvLabeledInputButton::after {
+    content: attr(data-label);
+    font-family: var(--sv-face-body);
+    font-size: 15px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+    .SvInputStatusLong {
+        display: none;
+    }
+    .SvInputStatusShort {
+        display: inline;
+    }
+    .SvInputStatusView {
+        column-gap: 8px;
+    }
+    /* two buttons: the words need the bars' room, the microphone stays */
+    .SvInputStatusView:has(button + button) .SvInputStatusMic {
+        width: 20px;
+    }
+    .SvInputStatusView:has(button + button) .SvInputStatusMic::before {
+        right: 0;
+    }
+    .SvInputStatusView:has(button + button) .SvInputStatusMic::after {
+        display: none;
+    }
+    .SvLabeledInputButton::after {
+        content: attr(data-short-label);
+    }
+}

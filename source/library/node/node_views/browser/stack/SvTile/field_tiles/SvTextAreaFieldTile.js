@@ -150,7 +150,7 @@
      */
     setupLeftButton () {
         const bv = this.newIconButton("onClickLeftButton");
-        bv.setOrder(-1); // positions it before the text area in the flex row
+        bv.setOrder(-2); // first in the flex row, before the further input buttons
         this.setLeftButton(bv);
     }
 
@@ -200,7 +200,8 @@
 
     /**
      * Makes the further input buttons match the node's (by id): adds, updates
-     * and removes them, placed after the left button.
+     * and removes them, placed after the left button or, for placement
+     * "end", after the text.
      * @category UI
      */
     syncInputButtons () {
@@ -219,7 +220,6 @@
         let bv = this.inputButtonViews().get(id);
         if (!bv) {
             bv = this.newIconButton("onClickInputButtonView");
-            bv.setOrder(-1); // before the text area, after the left button (added earlier)
             bv.setInfo(id);
             this.inputButtonViews().set(id, bv);
             this.valueViewContainer().addSubview(bv);
@@ -231,9 +231,23 @@
         if (info.iconName) {
             bv.setIconName(info.iconName);
         }
+        bv.setOrder(info.placement === "end" ? 1 : -1); // the text area is at 0
         bv.setOpacity(info.isOn ? 1 : 0.3);
+        this.updateInputButtonLabel(bv, info);
         bv.setAttribute("title", info.title || "");
         bv.setAttribute("aria-label", info.title || "");
+    }
+
+    /**
+     * Shows a button's words in place of its icon (_css.css draws them, the
+     * short ones where there is little room).
+     * @category UI
+     */
+    updateInputButtonLabel (bv, info) {
+        const element = bv.element();
+        element.classList.toggle("SvLabeledInputButton", !!info.label);
+        element.dataset.label = info.label || "";
+        element.dataset.shortLabel = info.shortLabel || info.label || "";
     }
 
     /**
