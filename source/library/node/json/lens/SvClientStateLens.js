@@ -80,13 +80,13 @@
             slot.setSlotType("Map");
         }
         {
-            // Set<node> — strict ancestors of every target, rendered as
-            // path-carrying handles.
-            const slot = this.newSlot("lensParentMap", null);
-            slot.setSlotType("Map");
-            slot.setDescription("each node reachable under the root → its parent in the JSON-visible tree; built once per lens, on the first target");
+            // lookups in the tree under the root; the lenses of one render may share one
+            const slot = this.newSlot("treeIndex", null);
+            slot.setSlotType("SvJsonTreeIndex");
         }
         {
+            // Set<node> — strict ancestors of every target, rendered as
+            // path-carrying handles.
             const slot = this.newSlot("ancestorSet", null);
             slot.setSlotType("Set");
         }
@@ -104,13 +104,16 @@
      * @description Builds and resolves a lens from its JSON form against a root node.
      * @param {Object} lensJson - { select: [...], default?: lod }
      * @param {SvJsonIdNode} root - the assistant's root node
+     * @param {SvJsonTreeIndex} [treeIndex] - shared by the lenses of one synchronous render; by default the lens makes its own
      * @returns {SvClientStateLens}
      * @category Construction
      */
-    static fromJson (lensJson, root) {
+    static fromJson (lensJson, root, treeIndex = SvJsonTreeIndex.forRoot(root)) {
         assert(Type.isDictionary(lensJson), "lens must be an object like { select: [...], default: \"handle\" }");
+        assert(treeIndex.root() === root, "the tree index is of another root");
         const lens = this.clone();
         lens.setRoot(root);
+        lens.setTreeIndex(treeIndex);
         if (lensJson.default !== undefined) {
             this.lodRank(lensJson.default); // validates
             lens.setDefaultLod(lensJson.default);
@@ -169,7 +172,7 @@
             // listing the container's actual keys/elements.
             return root.nodeAtPath(segments, segments);
         }
-        const node = root.descendantWithJsonId(ref);
+        const node = this.treeIndex().nodeWithJsonId(ref);
         if (!node) {
             throw new Error("lens: no node with jsonId '" + ref + "' under this root. Use a jsonId from your current view (e.g. the <standing-view> block or a recent query result), or a root-relative path like \"/party\".");
         }
@@ -217,43 +220,11 @@
      * @category Resolution
      */
     ancestorChainOf (node) {
-        const parents = this.parentIndex();
-        if (!parents.has(node)) {
-            return null;
-        }
         const chain = [];
-        for (let p = parents.get(node); p; p = parents.get(p)) {
+        for (let p = this.treeIndex().parentOf(node); p; p = this.treeIndex().parentOf(p)) {
             chain.unshift(p);
         }
-        return chain;
-    }
-
-    /**
-     * @description Each node reachable under the root → its parent, from one
-     * breadth-first walk of the JSON-visible tree (the first parent found
-     * wins; a node reached twice is contained once). The root has no entry.
-     * @returns {Map}
-     * @category Resolution
-     */
-    parentIndex () {
-        if (!this.lensParentMap()) {
-            const parents = new Map();
-            const queue = [this.root()];
-            const seen = new Set(queue);
-            for (let i = 0; i < queue.length; i++) {
-                const node = queue[i];
-                const children = node.lensChildNodes ? node.lensChildNodes() : [];
-                children.forEach((child) => {
-                    if (!seen.has(child)) {
-                        seen.add(child);
-                        parents.set(child, node);
-                        queue.push(child);
-                    }
-                });
-            }
-            this.setLensParentMap(parents);
-        }
-        return this.lensParentMap();
+        return chain.length ? chain : null;
     }
 
     // --- emission-walk queries (O(1), consulted per node) ---

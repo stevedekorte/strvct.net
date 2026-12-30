@@ -271,9 +271,32 @@ function testLens () {
     check(err !== null && err.message.includes("gigantic"), "invalid lod names the bad value");
 }
 
+function testSharedTreeIndex () {
+    console.log("\nA tree index shared by the lenses of one render");
+    const SvClientStateLens = SvGlobals.get("SvClientStateLens"), SvJsonTreeIndex = SvGlobals.get("SvJsonTreeIndex");
+    const { root, crypt, tomb, npcs, aria } = buildTree();
+    const index = SvJsonTreeIndex.forRoot(root);
+    const lensJson = { select: [{ nodes: ["loc-tomb", "pc-aria"], lod: "full" }, { under: "npcs-1", lod: "summary", depth: 1 }], default: "omit" };
+    const viewWith = (i) => JSON.stringify(root.serializeWithLens(SvClientStateLens.fromJson(lensJson, root, i), "omit", 0));
+    const own = viewWith(undefined);
+    check(viewWith(index) === own && viewWith(index) === own, "lenses that share one give the same view as a lens with its own");
+    const ids = ["sess-1", "party-1", "pc-aria", "loc-crypt", "loc-tomb", "npc-g3", "no-such-id"];
+    check(ids.every(id => index.nodeWithJsonId(id) === root.descendantWithJsonId(id)), "it finds what descendantWithJsonId finds, and nothing for an unknown id");
+    check(index.parentOf(aria).jsonId() === "party-1" && index.parentOf(root) === undefined, "it knows a node's parent, and that the root has none");
+    npcs.subnodes().last().setJsonId("loc-crypt");
+    check(SvJsonTreeIndex.forRoot(root).nodeWithJsonId("loc-crypt") === root.descendantWithJsonId("loc-crypt"), "of two nodes with one id, the same one is found");
+    crypt.setJsonId("loc-renamed");
+    const later = SvJsonTreeIndex.forRoot(root);
+    check(later.nodeWithJsonId("loc-renamed") === crypt, "a new index has a change made since");
+    let error = null;
+    try { SvClientStateLens.fromJson(lensJson, tomb, later); } catch (e) { error = e; }
+    check(error !== null && error.message.includes("another root"), "an index of another root is refused");
+}
+
 (async () => {
     await boot();
     testLens();
+    testSharedTreeIndex();
     console.log("\n" + passed + " passed, " + failed + " failed");
     process.exit(failed === 0 ? 0 : 1);
 })().catch((e) => {

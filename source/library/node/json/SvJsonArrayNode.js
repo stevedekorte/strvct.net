@@ -459,6 +459,15 @@
         });
     }
 
+    addDescendantsToJsonIdIndex (index, visited) { // as descendantWithJsonId() above searches
+        this.subnodes().forEach(sn => {
+            const node = sn.isKindOf(SvPointerField) ? sn.nodeTileLink() : sn;
+            if (node.addToJsonIdIndex) {
+                node.addToJsonIdIndex(index, visited);
+            }
+        });
+    }
+
     jsonPathCompmentString () {
         return this.svType() + ":" + this.title() + ":" + this.jsonId();
     }

@@ -314,6 +314,36 @@
     }
 
     /**
+     * @description Adds this node and all under it to an index by jsonId: for
+     * each id, the node descendantWithJsonId() finds, because both visit the
+     * same nodes in the same order and the first one wins. Change them together.
+     * @param {Map} index - jsonId → node
+     * @param {Set} visited - nodes already walked: a second visit could add nothing
+     * @returns {SvJsonIdNode} The current instance.
+     * @category Node Search
+     */
+    addToJsonIdIndex (index, visited) {
+        if (visited.has(this)) {
+            return this;
+        }
+        visited.add(this);
+        if (!index.has(this.jsonId())) {
+            index.set(this.jsonId(), this);
+        }
+        this.addDescendantsToJsonIdIndex(index, visited);
+        return this;
+    }
+
+    addDescendantsToJsonIdIndex (index, visited) {
+        this.nextJsonDescendants().forEach(sn => {
+            const node = sn && sn.isKindOf(SvPointerField) ? sn.nodeTileLink() : sn;
+            if (sn && node.isKindOf(SvNode) && node.addToJsonIdIndex) {
+                node.addToJsonIdIndex(index, visited);
+            }
+        });
+    }
+
+    /**
      * @description Finds any descendant node (including self) with the given JSON ID,
      * searching the FULL node graph — both navigable subnodes and JSON-schema slot
      * values — not just the JSON-schema subset walked by descendantWithJsonId(). This

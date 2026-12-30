@@ -1,4 +1,5 @@
 [
+    "SvJsonTreeIndex.js",
     "SvClientStateLens.js",
     "SvJsonNode_lens.js"
 ]
